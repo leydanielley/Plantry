@@ -20,7 +20,7 @@ und konsolidiert in [`RECONCILIATION_2026-05-05.md`](./RECONCILIATION_2026-05-05
 ## ✅ HOCH — alle erledigt (Sprint 2 abgeschlossen)
 
 - **H1** — Navigator.push state-mutation mit mounted-Check (14 Screens)
-- **H2** — Schema-Versionen v42/v43 nachgereicht + `minRequiredSchemaVersion` Pre-Flight
+- **H2** — Schema-Versionen v42–v44 nachgereicht + `minRequiredSchemaVersion` Pre-Flight
 - **H3** — Down-Migrations werfen jetzt `UnsupportedError` statt silent no-op
 - **H4** — Image cache Byte-Counter Self-Heal + Lock
 - **H5** — Backup-Logs nutzen `path.basename` statt absolute Pfade
@@ -66,15 +66,15 @@ und konsolidiert in [`RECONCILIATION_2026-05-05.md`](./RECONCILIATION_2026-05-05
 - **M11** (DT-Token Drift übergreifend)
 
 ## Externer Review — Restarbeit (siehe RECONCILIATION_2026-05-05.md)
-Stand 2026-05-05: 46 DONE, 6 TEILWEISE, 15 OFFEN von 75 Findings.
+Stand 2026-11-09: 53 DONE, 4 TEILWEISE, 9 OFFEN von 75 Findings.
 
 **Kernthemen offen:**
-- Migrations-Pipeline-Refactor (FR-A-001/003/004/005/008/010 + Rest H2)
-- Concurrency / Race-Conditions (FR-B-002/005/007/014, QA-001/004)
-- State-Pattern-Vereinheitlichung (FR-X-003/004)
-- Validation/UX (FR-C-008/011/014/016/017/018, QA-005/007/008/013/015)
+- Migrations-Pipeline-Refactor (FR-A-001/005/010 + Rest H2)
+- Concurrency / Race-Conditions (FR-B-002/005/014, QA-001/004)
+- State-Pattern-Vereinheitlichung (FR-X-003)
+- Validation/UX (FR-C-008/014/016/017, QA-005/007/008/013/015)
 
-## Verifikation Stand 2026-05-05
+## Verifikation Stand 2026-11-09
 - `flutter analyze` clean (laut Vorstand 2026-05-03)
 - `flutter test` 643/643 grün (laut Vorstand 2026-05-03)
 - App nicht auf Pixel 9a getestet — TODO vor jedem Release-Cut

@@ -115,6 +115,7 @@ class Room {
         case WateringSystem.floodDrain:
           return 'FLOOD_DRAIN';
       }
+      return null;
     }
 
     return {

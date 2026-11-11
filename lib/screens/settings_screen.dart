@@ -379,20 +379,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            _ppmItem(PpmScale.scale500, '500 (Hanna)'),
-            _ppmItem(PpmScale.scale700, '700 (Truncheon)'),
-            _ppmItem(PpmScale.scale640, '640 (Ewa)'),
+            for (final scale in PpmScale.values) _ppmItem(scale),
           ],
         ),
       ),
     );
   }
 
-  Widget _ppmItem(PpmScale s, String l) {
+  Widget _ppmItem(PpmScale scale) {
     return ListTile(
-      title: Text(l, style: const TextStyle(color: DT.textPrimary)),
+      title: Text(
+        scale.displayName,
+        style: const TextStyle(color: DT.textPrimary),
+      ),
       onTap: () {
-        _update(_settings.copyWith(ppmScale: s));
+        _update(_settings.copyWith(ppmScale: scale));
         Navigator.pop(context);
       },
     );

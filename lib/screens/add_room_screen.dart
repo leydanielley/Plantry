@@ -105,14 +105,14 @@ class _AddRoomScreenState extends State<AddRoomScreen> {
                       _t['room_label_environment'],
                       _growType,
                       GrowType.values,
-                      (v) => setState(() => _growType = v!),
+                      (v) => setState(() => _growType = v),
                     ),
                     const SizedBox(height: 16),
                     _dropdown<WateringSystem>(
                       _t['room_label_watering'],
                       _wateringSystem,
                       WateringSystem.values,
-                      (v) => setState(() => _wateringSystem = v!),
+                      (v) => setState(() => _wateringSystem = v),
                     ),
                     const SizedBox(height: 16),
                     if (_wateringSystem == WateringSystem.rdwc) ...[

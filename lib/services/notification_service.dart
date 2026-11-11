@@ -21,13 +21,21 @@ class NotificationService implements INotificationService {
       FlutterLocalNotificationsPlugin();
   bool _initialized = false;
   bool _platformSupported = false;
+  Future<void>? _initializationFuture;
 
   static bool get _isSupportedPlatform =>
       !kIsWeb && (Platform.isAndroid || Platform.isIOS);
 
   /// Initialize notification service
   @override
-  Future<void> initialize() async {
+  Future<void> initialize() {
+    if (_initialized) return Future<void>.value();
+    return _initializationFuture ??= Future<void>.microtask(
+      _initialize,
+    ).whenComplete(() => _initializationFuture = null);
+  }
+
+  Future<void> _initialize() async {
     if (_initialized) return;
 
     if (!_isSupportedPlatform) {

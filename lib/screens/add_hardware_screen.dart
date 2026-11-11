@@ -89,7 +89,7 @@ class _AddHardwareScreenState extends State<AddHardwareScreen> {
         child: DropdownButton<HardwareType>(
           value: _selectedType, isExpanded: true, dropdownColor: DT.elevated,
           items: HardwareType.values.map((t) => DropdownMenuItem(value: t, child: Text(t.displayName, style: const TextStyle(color: DT.textPrimary)))).toList(),
-          onChanged: (v) => setState(() => _selectedType = v!),
+          onChanged: (v) => setState(() => _selectedType = v),
         ),
       ),
     );

@@ -10,11 +10,13 @@
 
 **Auftragsquelle:** Admin (Freund bat um externen Review aus KI-Fehlerschleife heraus).
 
-> **Status-Reconciliation 2026-05-05:** Jedes Finding hat jetzt eine
+> **Status-Reconciliation 2026-11-09 (Ausgangsreview 2026-05-05):** Jedes Finding hat jetzt eine
 > `**Status:**`-Zeile (DONE / TEILWEISE / OFFEN / ZURÜCKGEZOGEN) mit Commit-Ref.
 > Master-Übersicht & Mapping zur Sprint-TODO: siehe
 > [`RECONCILIATION_2026-05-05.md`](./RECONCILIATION_2026-05-05.md).
-> Aktuelle Bilanz: 46 DONE, 6 TEILWEISE, 15 OFFEN.
+> Aktuelle Bilanz: 53 DONE, 4 TEILWEISE, 9 OFFEN.
+> Nachprüfung: Produktionsschema ist v44; das manuell gepflegte Test-Schema
+> bleibt v14. Migrationen v40–v44 sind auf wiederholte Ausführung getestet.
 
 ---
 
@@ -57,7 +59,7 @@ _Details zu zurückgezogenen/umpriorisierten Findings in Abschnitt 4 (VC-001 bis
 
 - **State:** Provider + ChangeNotifier mit 4 Top-Level-Providern (Plant, Grow, Room, Log), injiziert via `get_it`.
 - **DI:** `lib/di/service_locator.dart`, LazySingleton-Pattern.
-- **Data:** sqflite + `sqflite_common_ffi` für Desktop. Schema aktuell v37 (pubspec), Migrations-Skripte gehen aber bis **v43** mit Lücke v21–v34. `synchronized`-Package für Thread-Safety-Locks in Providern.
+- **Data:** sqflite + `sqflite_common_ffi` für Desktop. Der folgende Review-Befund beschreibt den damaligen Stand; aktuell ist das Produktionsschema v44, mit der weiterhin offenen Migrations-Lücke v21–v34. `synchronized`-Package für Thread-Safety-Locks in Providern.
 - **Architektur-Schichtung:** Screens → Providers → Repositories (mit Interfaces) → DatabaseHelper. Services für Cross-Cutting (Backup, Notification, Health-Score, Warning, DBF-Import, Rebuild).
 - **Recovery-Infrastruktur vorhanden:** `DatabaseRecovery`, `SafeTableRebuild`, `VersionManager` mit Migration-Status-Tracking. Grundsätzlich durchdacht.
 - **Schwachpunkt:** `main.dart:27–37` enthält hart-eincodierten „FORCE-CLEARED stuck migration flag"-Workaround — Symptom eines nicht vollständig robusten Migrations-Pfads (siehe FR-A-001).
@@ -92,23 +94,23 @@ _Details zu zurückgezogenen/umpriorisierten Findings in Abschnitt 4 (VC-001 bis
 - **Impact:** Kein Recovery-Pfad aus halbem Migrationszustand → App-Start bricht ab, User muss manuell eingreifen (oder Datenverlust via Reset).
 - **Empfehlung:** Step 2 als Preflight: `DROP TABLE IF EXISTS <tablename>_new`, dann CREATE.
 - **Sicherheit:** Mittel
-- **Status:** 🔴 OFFEN — Spot-Check 2026-05-05: kein DROP IF EXISTS Preflight
+- **Status:** ✅ DONE — stale `${tableName}_new` wird vor dem Erstellen entfernt; Regressionstest ergänzt
 
-#### [FR-A-004] Migrationen v40–v43 nicht idempotent (fehlendes `IF NOT EXISTS`)
+#### [FR-A-004] Migrationen v40–v44 nicht idempotent
 - **Severity:** 🟡 Major
 - **Kategorie:** Migration / Idempotency
-- **Ort:** `lib/database/migrations/scripts/migration_v40.dart`, `_v41`, `_v42`, `_v43`
-- **Befund:** v39 prüft Column-Existenz via `PRAGMA table_info` (korrekt). v40+ nutzen schlichtes `CREATE TABLE`/`ALTER TABLE ... ADD COLUMN` ohne Existenz-Check. Bei Teil-Ausführung crasht Re-Run.
+- **Ort:** `lib/database/migrations/scripts/migration_v40.dart` bis `_v44`
+- **Befund:** v40 nutzt `CREATE TABLE IF NOT EXISTS`, v41–v44 prüfen die Spalten via `PRAGMA table_info` vor `ALTER TABLE`. Wiederholte Ausführung der Migrationen ist idempotent.
 - **Impact:** Stuck Migration → kein automatisches Recovery.
-- **Empfehlung:** Alle v40+ auf `CREATE TABLE IF NOT EXISTS` + `PRAGMA table_info`-Check vor `ADD COLUMN` umstellen.
+- **Empfehlung:** Idempotenz der Migrationen per Regressionstest absichern.
 - **Sicherheit:** Hoch (Muster leicht verifizierbar durch Code-Read)
-- **Status:** 🔴 OFFEN — kein gezielter Commit
+- **Status:** ✅ DONE — Guards in v40–v44 verifiziert; Wiederholungstest ergänzt
 
 #### [FR-A-005] Version-Gap v21–v34 in Migrations-Chain
 - **Severity:** 🟡 Major
 - **Kategorie:** Migration / Version-Management
 - **Ort:** `lib/database/migrations/scripts/all_migrations.dart`
-- **Befund:** Migrations-Skripte existieren für v8–v20 und v35–v43. Dazwischen Lücke. Wenn ein User von einer Version < v21 (z.B. sehr alte Installation oder Backup-Restore einer alten DB) auf aktuelle Version upgradet, kann `canMigrate(<21, v43)` fehlschlagen oder — schlimmer — Versionssprung erfolgt ohne die fehlenden Schema-Anpassungen.
+- **Befund:** Migrations-Skripte existieren für v8–v20 und v35–v44. Dazwischen liegt die Lücke v21–v34. `canMigrate()` lehnt Upgrade-Pfade durch diese Lücke ab, wird aber vom `MigrationManager` nicht aufgerufen; dieser führt lediglich die vorhandenen Skripte oberhalb der installierten Version aus. v35 ist als Healing-Migration für den irrtümlich auf v34 gesetzten Versionsstand beschrieben. Ob ältere v8–v20-Schemata damit vollständig kompatibel sind, muss vor einer Änderung der Chain geprüft werden.
 - **Impact:** Upgrade-Blockade oder Schema-Drift je nach Migration-Manager-Implementierung.
 - **Empfehlung:** (a) Dokumentieren, ob v21–v34 intern waren und jedes Release ≥ v20 direkt v20-kompatibel ist. (b) Fehlende Migrationen als No-Op-Scripts einziehen, damit die Chain lückenlos ist. (c) `canMigrate()`-Pfad testen für Edge-Cases.
 - **Sicherheit:** Hoch (Gap ist belegbar per Dateiliste)
@@ -142,7 +144,7 @@ _Details zu zurückgezogenen/umpriorisierten Findings in Abschnitt 4 (VC-001 bis
 - **Impact:** Stille Datenreduktion bei Migration (z.B. wegen NOT-NULL-Constraint-Verletzungen neuer Spalten).
 - **Empfehlung:** Bei `rowCountAfter < rowCountBefore` → Exception + Rollback.
 - **Sicherheit:** Hoch
-- **Status:** 🔴 OFFEN — Spot-Check 2026-05-05: safe_table_rebuild.dart:161 immer noch nur Warning
+- **Status:** ✅ DONE — Row-Count-Decrease wirft vor dem Tabellen-Swap; Transaktion rollt zurück, Regressionstest ergänzt
 
 #### [FR-A-009] `VersionManager.isMigrationInProgress()` liefert false bei Status `timeout`
 - **Severity:** 🟡 Major
@@ -164,15 +166,15 @@ _Details zu zurückgezogenen/umpriorisierten Findings in Abschnitt 4 (VC-001 bis
 - **Sicherheit:** Mittel
 - **Status:** 🔴 OFFEN — nicht in PHASE6
 
-#### [FR-A-011] `SchemaRegistry` deckt nur v13, nicht v14+ ab
+#### [FR-A-011] `SchemaRegistry` deckt nur einzelne Versionen ab
 - **Severity:** 🟡 Major
 - **Kategorie:** Schema-Validation
 - **Ort:** `lib/database/schema_registry.dart`
 - **Befund:** Nur Schema v13 ist registriert. Für aktuelle Version existiert kein referenz-Schema → strukturelle Validierung („ist die DB nach Migration wirklich im erwarteten Schema?") nicht möglich.
 - **Impact:** Schema-Drift bleibt unentdeckt; `PRAGMA integrity_check` prüft nur Korruption, nicht Schema-Korrektheit.
-- **Empfehlung:** Schemas mindestens für stabile Milestones (v20, v35, v43) registrieren und nach Migration automatisch verifizieren.
+- **Empfehlung:** Schemas für stabile Milestones ergänzen und nach Migration automatisch verifizieren; zuerst klären, welche Zwischenstände sicher validierbar sind.
 - **Sicherheit:** Hoch
-- **Status:** 🟠 TEILWEISE — 2c34f8e (= H2) — v42/v43 ergänzt; v14–v41-Lücke bleibt
+- **Status:** 🟠 TEILWEISE — 2c34f8e (= H2) — Definitionen für v42–v44 ergänzt; Registry enthält weiterhin nur v13, v14 und v42–v44, v15–v41 fehlen
 
 #### [FR-A-012] `PlantRepository.save()`: nested Transactions mit `db` statt `txn`
 - **Severity:** 🟡 Major
@@ -274,7 +276,7 @@ _Details zu zurückgezogenen/umpriorisierten Findings in Abschnitt 4 (VC-001 bis
 - **Impact:** Potenziell falsche Timezone-Berechnung bei ersten Notifications.
 - **Empfehlung:** `Lock` im Init-Block oder atomare Init via `Future<void> _initFuture`.
 - **Sicherheit:** Mittel
-- **Status:** 🔴 OFFEN — nicht adressiert
+- **Status:** ✅ DONE — parallele Aufrufe teilen dasselbe Initialisierungs-Future; Regressionstest ergänzt
 
 #### [FR-B-008] `HealthScoreService`/`WarningService`: `reduce` ohne Empty-Guard
 - **Severity:** 🟡 Major
@@ -284,7 +286,7 @@ _Details zu zurückgezogenen/umpriorisierten Findings in Abschnitt 4 (VC-001 bis
 - **Impact:** Crash beim Health-Score/Warning-Check für Pflanzen mit fehlenden pH/EC-Daten.
 - **Empfehlung:** `if (list.isEmpty) return default;` direkt vor jedem `reduce`, oder `fold` mit Initialwert.
 - **Sicherheit:** Hoch
-- **Status:** 🟠 TEILWEISE — 810e930 (= H15) — RDWC-Aggregations-Casts; Health/Warning unklar
+- **Status:** ✅ DONE — Guards vor allen HealthScoreService-/WarningService-Reduktionen verifiziert
 
 #### [FR-B-009] `LogService.saveBulkLog`: stille Date-Fallbacks maskieren Datenfehler
 - **Severity:** 🟡 Major
@@ -447,11 +449,11 @@ _Details zu zurückgezogenen/umpriorisierten Findings in Abschnitt 4 (VC-001 bis
 - **Severity:** 🟡 Major
 - **Kategorie:** UX / Recovery
 - **Ort:** `lib/screens/splash_screen.dart` (~Zeile 142-154)
-- **Befund:** Timeout-Dialog ohne Retry-Option. User muss App killen.
-- **Impact:** Stuck-State auf großen DBs, unfreundlich.
-- **Empfehlung:** Retry-Button + Link zu Manual-Recovery-Screen. Timeout konfigurierbar machen.
+- **Befund:** Der Timeout wirft eine `TimeoutException`, die im allgemeinen Initialisierungs-Fehlerpfad landet. Der Fehlerdialog bietet bis zu drei Initialisierungsversuche sowie den Wechsel zum `ManualRecoveryScreen`; ein erzwungenes Beenden der App ist nicht erforderlich.
+- **Impact:** Der ursprüngliche UX-Befund trifft auf den aktuellen Code nicht mehr zu. Das Timeout bleibt fest auf zehn Minuten gesetzt.
+- **Empfehlung:** Keine Maßnahme für fehlende Retry-/Recovery-Option erforderlich. Eine konfigurierbare Timeout-Dauer wäre ein separates Produkt-/Verhaltens-Thema.
 - **Sicherheit:** Hoch
-- **Status:** 🔴 OFFEN — nicht adressiert
+- **Status:** ✅ DONE — bestehender Fehlerpfad bietet Retry bis zu drei Initialisierungsversuche und manuelle Wiederherstellung; Befund war veraltet
 
 #### [FR-C-012] `app_logger.dart` loggt rohe `data`-Objekte (PII-Risiko)
 - **Severity:** 🟡 Major
@@ -521,7 +523,7 @@ _Details zu zurückgezogenen/umpriorisierten Findings in Abschnitt 4 (VC-001 bis
 - **Impact:** Drift zwischen Anzeige und Berechnung möglich.
 - **Empfehlung:** Zentrale `ppm_scale_config.dart`.
 - **Sicherheit:** Hoch
-- **Status:** 🔴 OFFEN — nicht adressiert
+- **Status:** ✅ DONE — PpmScale.displayName zentralisiert Faktoren und Labels; Settings-Dialog nutzt sie
 
 #### [FR-C-019] `UnitConverter.ppmToEc` ohne Division-Guard
 - **Severity:** 🟡 Major
@@ -573,7 +575,7 @@ _Details zu zurückgezogenen/umpriorisierten Findings in Abschnitt 4 (VC-001 bis
 - **Impact:** Gering — Build-Größe, Verwirrung bei neuen Contributors.
 - **Empfehlung:** Prüfen, ob noch benötigt; andernfalls entfernen.
 - **Sicherheit:** Hoch
-- **Status:** 🔴 OFFEN — nicht adressiert
+- **Status:** ✅ DONE — ungenutzte Dependency aus pubspec.yaml und pubspec.lock entfernt
 
 ### 1.6 Architektur-Einschätzung Harren
 
@@ -627,20 +629,23 @@ Alle QA-Findings in diesem Abschnitt sind **Code-basiertes Tracing**. Sicherheit
 
 ### 2.3 Test-Konsistenz-Report
 
+> Versionsangaben in diesem Reportabschnitt beschreiben den damaligen Review-Stand.
+> Aktuell ist das Produktionsschema v44; das manuell gepflegte Test-Schema bleibt v14.
+
 **Kritische Diskrepanz Schema-Version:**
 
 | Quelle | Schema-Version |
 |--------|----------------|
 | `pubspec.yaml` Build-69-Kommentar | 37 („stable") |
-| Migrations-Skripte `all_migrations.dart` | v8–v20, v35–**v43** (Lücke v21–v34) |
+| Migrations-Skripte `all_migrations.dart` (aktueller Stand) | v8–v20, v35–**v44** (Lücke v21–v34) |
 | `CHANGELOG.md` v1.2.0 | 41 |
-| `test/helpers/test_database_helper.dart:9-10` | **14** (`static const int currentVersion = 14; // Should match DatabaseHelper version (v14)` — Kommentar veraltet, Produktion ist v43) |
+| `test/helpers/test_database_helper.dart:9-10` | **14** (`static const int currentVersion = 14; // Should match DatabaseHelper version (v14)` — Kommentar veraltet, Produktion ist inzwischen v44) |
 | `test/SUMMARY.md` | v10 |
 
 **Befund:**
 - Integration-Tests (105+ Testfälle in `test/repositories/*_integration_test.dart`, `test/services/log_service_integration_test.dart`) laut `INTEGRATION_TEST_README.md` **nicht lauffähig ohne den separaten Patch** (`test/database_helper_test_support.patch`) — Patch nicht automatisch angewendet.
-- Die lauffähigen Tests (Critical-Path, Migration, Plant-Log, Soft-Delete) testen **gegen Schema v14**, nicht gegen das produktiv eingesetzte v43.
-- **Keine Tests** decken Migrationen v14 → v43 durchgängig ab.
+- Die lauffähigen Tests (Critical-Path, Migration, Plant-Log, Soft-Delete) testen **gegen Schema v14**, nicht gegen das produktiv eingesetzte v44.
+- **Keine Tests** decken Migrationen v14 → v44 durchgängig ab.
 - **Keine Tests** decken den mehrstufigen Harvest-Workflow (Drying → Curing → Quality) ab.
 - **Keine Tests** decken Backup/Restore-Roundtrip ab.
 
@@ -766,7 +771,7 @@ Alle QA-Findings in diesem Abschnitt sind **Code-basiertes Tracing**. Sicherheit
 - **Typ:** Error-Handling
 - **Reproduktion (Code-Pfad):**
   1. `rdwc_analytics_screen.dart:~63-80` ruft `Future.wait([getConsumptionStats, getDailyConsumption, getEcDrift, getPhDrift])` ohne `eagerError:false` und ohne `catchError` pro Future.
-  2. Wirft eines eine Exception (z.B. leerer Datensatz → `reduce` ohne Guard, Harren FR-B-008), bleibt `_isLoading=true`, UI friert.
+  2. Wirft eines eine Exception, wird der gemeinsame Ladevorgang abgebrochen; aktuell gibt es keine Fehler-Card pro Sektion.
 - **Erwartet:** Teilausfall zeigt Teil-Daten + Fehler-Card pro Sektion.
 - **Beobachtet (im Code):** Keine Isolation.
 - **Umgebung:** Code-Tracing. Ergänzt Harren FR-C-010 für den Analytics-Screen.
@@ -868,7 +873,7 @@ Alle QA-Findings in diesem Abschnitt sind **Code-basiertes Tracing**. Sicherheit
 
 **Kernbefunde von Celes:**
 
-1. **Test-Suite ist nicht durchgängig lauffähig.** Integration-Tests sind ohne manuellen Patch blockiert. Lauffähige Tests prüfen Schema v14, Produktion läuft v43. **Die Testabdeckung des aktuellen Schemas ist praktisch nicht vorhanden.**
+1. **Test-Suite ist nicht durchgängig lauffähig.** Integration-Tests sind ohne manuellen Patch blockiert. Lauffähige Tests prüfen Schema v14, Produktion läuft inzwischen v44. **Die Testabdeckung des aktuellen Schemas ist praktisch nicht vorhanden.**
 2. **Mehrstufige Workflows (Harvest, RDWC-Addback) sind nicht als State-Machine modelliert.** Ableitung der Phase aus Datumsfeldern + fehlende Validation + inkonsistente `mounted`-Checks ergeben mehrere realistische Bug-Pfade.
 3. **Backup/Restore ist nicht cross-device-tauglich.** Absolute Pfade werden nicht rebased — ein Restore auf neuem Gerät verliert Fotos stumm.
 4. **`DatabaseRecovery` + `DatabaseRebuildService` haben jeweils kritische Lücken** (String-Match-basierter Success-Check, kein FK-Preflight). Beide treffen genau den Recovery-Fall, in dem man sich fehlerfrei nicht erlauben kann.
@@ -886,11 +891,11 @@ Die Plantry-Codebase (growlog_app v1.2.2+1009, 215 Dart-Dateien) zeigt **durchda
 
 **Gleichzeitig** existieren **9 belegbare Blocker und 46 Major-Findings** in eng begrenzten, aber wiederkehrenden Mustern:
 
-1. **Migrations-Pipeline-Lücken** — Idempotenz erst ab v39, Version-Gap v21–v34, Timeout-Logik inkonsistent, Recovery-API-Inkonsistenz, SchemaRegistry endet bei v13.
+1. **Migrations-Pipeline-Lücken** — Version-Gap v21–v34, Timeout-Logik inkonsistent, Recovery-API-Inkonsistenz und unvollständige SchemaRegistry; v40–v44 sind idempotent abgesichert.
 2. **Recovery-Pfade unzuverlässig** — String-Match statt Result-Typ, hart-codierte Android-Pfade, `execute` statt `rawQuery` für Result-basierte Pragmas, DB-Rebuild ohne FK-Preflight.
 3. **State-Lifecycle-Inkonsistenzen** — `setState`/`notifyListeners` nach `await` ohne `mounted`/Lock-Re-Entry-Schutz in mehreren Screens; dispose fehlt in mindestens einem Edit-Screen (`edit_plant_screen.dart`).
 4. **Sicherheitslücke** — Path-Traversal im ZIP-Import (`startsWith` ohne Path-Separator).
-5. **Test-Drift** — Tests auf Schema v14, Produktion auf v43. Integration-Tests (105+ Fälle) ohne manuellen Patch nicht lauffähig. Keine Tests für v14→v43 oder Harvest-Workflow oder Backup-Roundtrip.
+5. **Test-Drift** — Tests auf Schema v14, Produktion auf v44. Integration-Tests (105+ Fälle) ohne manuellen Patch nicht lauffähig. Keine Tests für v14→v44 oder Harvest-Workflow oder Backup-Roundtrip.
 6. **Settings-State-Pattern-Inkonsistenz** — 4 Kern-Entities via Provider, aber Settings per `findAncestorStateOfType` — erklärt „Settings-Änderung wirkt erst nach Neustart"-Bugs.
 
 **Was die KI-Fehlerschleife des Original-Autors erklärt:** Der Code ist an vielen Stellen „fast richtig". Iterative Fix-Versuche fokussieren lokal (z.B. `FORCE-CLEARED stuck migration flag` in `main.dart`, `SafeParsers`-Fallbacks, `unawaited`-Saves) und verfestigen das Symptom, statt die strukturellen Lücken zu adressieren. Der Review muss **oberhalb** der Line-Level-Findings ansetzen.
@@ -918,10 +923,10 @@ Die Plantry-Codebase (growlog_app v1.2.2+1009, 215 Dart-Dateien) zeigt **durchda
 
 **Stufe 3 — Strukturelle Refactors (danach):**
 
-- **Migrations-Pipeline-Refactor:** Idempotenz als Vertrag, `PRAGMA table_info`-Pre-Checks in allen v40+ Scripts, Version-Gap v21–v34 klären (No-Op-Stubs oder Dokumentation), SchemaRegistry auf v43 erweitern, Timeout pro Migration statt kumulativ.
+- **Migrations-Pipeline-Refactor:** Idempotenz als Vertrag, `PRAGMA table_info`-Pre-Checks in allen v40+ Scripts, Version-Gap v21–v34 klären (No-Op-Stubs oder Dokumentation), SchemaRegistry auf v44 erweitern, Timeout pro Migration statt kumulativ.
 - **`mounted`/dispose-Konvention:** Lint-Rule oder Code-Snippet einführen. Systematische Durchsicht aller 52 Screens.
 - **Settings als Provider:** `GrowLogApp.of(context).settings` durch `Provider<AppSettings>` ersetzen.
-- **Test-Suite auf v43 heben:** `TestDatabaseHelper.currentVersion = 43`, Integration-Test-Patch als Build-Step automatisieren, Tests für Migrations v14→v43 und Harvest-Workflow ergänzen.
+- **Test-Suite auf v44 heben:** `TestDatabaseHelper.currentVersion = 44`, Integration-Test-Patch als Build-Step automatisieren, Tests für Migrations v14→v44 und Harvest-Workflow ergänzen.
 
 **Stufe 4 — Major-Polishing:** Die 46 Major-Findings sind größtenteils selbsterklärend und lassen sich parallel nach Modul bündeln.
 

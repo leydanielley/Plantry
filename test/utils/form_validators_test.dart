@@ -7,6 +7,33 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:growlog_app/utils/form_validators.dart';
 
 void main() {
+  group('HarvestFormValidator - Weight Validation', () {
+    test('allows empty optional weight and valid values', () {
+      expect(HarvestFormValidator.validateWeight(null, 'Wet weight'), isNull);
+      expect(HarvestFormValidator.validateWeight('  ', 'Wet weight'), isNull);
+      expect(HarvestFormValidator.validateWeight('0.1', 'Wet weight'), isNull);
+      expect(
+        HarvestFormValidator.validateWeight('10000', 'Wet weight'),
+        isNull,
+      );
+    });
+
+    test('rejects invalid and out-of-range values', () {
+      const error = 'Please enter a valid weight';
+      for (final value in ['abc', 'NaN', 'Infinity', '0', '-1', '10001']) {
+        expect(
+          HarvestFormValidator.validateWeight(
+            value,
+            'Wet weight',
+            invalidMessage: error,
+          ),
+          error,
+          reason: 'Expected $value to be rejected',
+        );
+      }
+    });
+  });
+
   group('PlantFormValidator - Name Validation', () {
     test('should return error for null', () {
       expect(PlantFormValidator.validateName(null), equals('Name is required'));

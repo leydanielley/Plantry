@@ -5,7 +5,7 @@ publish_to: 'none'
 # Build 69 - Version 4.20.69: Open Source Release
 # - App now free & open source (MIT License)
 # - Donate/Support button added
-# - Database schema v37 (stable)
+# - Database schema v44
 version: 1.2.2+1010
 
 environment:
@@ -71,7 +71,6 @@ dev_dependencies:
   mockito: ^5.4.4
   mocktail: ^1.0.0
   build_runner: ^2.4.6
-  flutter_riverpod: ^2.4.0
 
   flutter_lints: ^6.0.0
   flutter_launcher_icons: ^0.13.1

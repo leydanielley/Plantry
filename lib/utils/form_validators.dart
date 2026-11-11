@@ -6,19 +6,23 @@
 /// Form validation functions for Harvest forms
 class HarvestFormValidator {
   /// Validate weight field (wet or dry)
-  static String? validateWeight(String? value, String fieldName) {
+  static String? validateWeight(
+    String? value,
+    String fieldName, {
+    String? invalidMessage,
+  }) {
     if (value == null || value.trim().isEmpty) {
       return null; // Optional field
     }
     final number = double.tryParse(value);
-    if (number == null) {
-      return 'Must be a valid number';
+    if (number == null || !number.isFinite) {
+      return invalidMessage ?? 'Must be a valid number';
     }
     if (number < 0.1) {
-      return 'Must be at least 0.1 g';
+      return invalidMessage ?? 'Must be at least 0.1 g';
     }
     if (number > 10000) {
-      return 'Cannot exceed 10000 g';
+      return invalidMessage ?? 'Cannot exceed 10000 g';
     }
     return null;
   }

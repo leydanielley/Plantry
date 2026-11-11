@@ -124,6 +124,7 @@ class SafeTableRebuild {
         '  Step 3/6: Creating new table schema',
       );
 
+      await txn.execute('DROP TABLE IF EXISTS $tempTableName');
       await txn.execute(newTableDdl);
 
       // Verify new table was created
@@ -157,11 +158,15 @@ class SafeTableRebuild {
         '  ✅ Migrated $rowCountAfter rows (source had $rowCountBefore)',
       );
 
-      // Sanity check: Row count shouldn't decrease (unless intentional filtering)
+      // Rebuild migrations must preserve every source row.
       if (rowCountAfter < rowCountBefore) {
-        AppLogger.warning(
+        AppLogger.error(
           'SafeTableRebuild',
           '  ⚠️ Row count decreased: $rowCountBefore → $rowCountAfter',
+        );
+        throw StateError(
+          'Row count decreased while rebuilding $tableName: '
+          '$rowCountBefore → $rowCountAfter',
         );
       }
 

@@ -19,6 +19,7 @@ import 'package:growlog_app/repositories/interfaces/i_settings_repository.dart';
 import 'package:growlog_app/screens/harvest_detail_screen.dart';
 import 'package:growlog_app/utils/app_messages.dart';
 import 'package:growlog_app/utils/translations.dart';
+import 'package:growlog_app/utils/form_validators.dart';
 import 'package:growlog_app/di/service_locator.dart';
 import 'package:growlog_app/providers/plant_provider.dart';
 import 'package:growlog_app/providers/grow_provider.dart';
@@ -126,6 +127,11 @@ class _AddHarvestScreenState extends State<AddHarvestScreen> {
                       controller: _wetWeightController,
                       label: _t['edit_harvest_wet_weight_label'],
                       keyboardType: TextInputType.number,
+                      validator: (value) => HarvestFormValidator.validateWeight(
+                        value,
+                        _t['edit_harvest_wet_weight_label'],
+                        invalidMessage: _t['harvest_error_invalid_weight'],
+                      ),
                       prefixIcon: const Icon(
                         Icons.scale,
                         color: DT.accent,

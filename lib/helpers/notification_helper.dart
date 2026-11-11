@@ -222,7 +222,7 @@ class NotificationHelper {
 
       // Check log_fertilizers table for actual fertilizing
       // Use batch query to avoid N+1 problem
-      final logIds = logs.where((l) => l.id != null).map((l) => l.id!).toList();
+      final logIds = logs.where((l) => l.id != null).map((l) => l.id).toList();
       if (logIds.isEmpty) return null;
 
       final fertilizersMap = await _logFertilizerRepo.findByLogs(logIds);
@@ -282,5 +282,6 @@ class NotificationHelper {
       case PlantPhase.archived:
         return null;
     }
+    return null;
   }
 }

@@ -268,10 +268,10 @@ Blocker, die Plausibilität haben, aber noch nicht gegen Code verifiziert sind (
 
 ### Stufe 3 — strukturelle Refactors (eigene PRs, später)
 
-1. **Migrations-Pipeline-Refactor:** Idempotenz-Vertrag, `PRAGMA table_info`-Checks vor `ADD COLUMN`, Version-Gap v21–v34 klären, `SchemaRegistry` auf v43 heben, Timeout pro Migration.
+1. **Migrations-Pipeline-Refactor:** Idempotenz-Vertrag, `PRAGMA table_info`-Checks vor `ADD COLUMN`, Version-Gap v21–v34 klären, `SchemaRegistry` für alle unterstützten Versionen vervollständigen, Timeout pro Migration.
 2. **`mounted`/dispose-Konvention:** Alle 52 Screens durchgehen; Lint-Rule `use_build_context_synchronously` sicherstellen.
 3. **Settings als Provider:** `GrowLogApp.of(context).settings` durch `Provider<AppSettings>` ersetzen.
-4. **Tests auf v43 heben:** `TestDatabaseHelper.currentVersion = 43`, Test-DB-Patch automatisieren.
+4. **Testdatenbank mit Produktion abgleichen:** `TestDatabaseHelper.currentVersion` steht auf v14, während Produktion v44 nutzt; die handgepflegte Test-Schemadefinition muss ebenfalls mit dem Produktionsschema abgeglichen werden.
 
 **Warum in dieser Reihenfolge:** Die Stufe-3-Punkte sind die Hebel, die den Root-Cause der KI-Fehlerschleife adressieren. Einzelne Stufe-1/2-Fixes sind schnelle Gewinne mit klarem Security/UX-Wert — aber erst Stufe 3 löst die strukturellen Muster auf.
 
@@ -297,8 +297,8 @@ flutter test
 
 # 4. Optional: Integration-Tests
 # Laut test/HOW_TO_RUN_INTEGRATION_TESTS.md braucht das einen Patch auf
-# DatabaseHelper. ACHTUNG: dieser Patch hebt den Test auf Schema v14,
-# während Produktion v43 ist (siehe QA-Befund 2.3). Vor Merge NICHT patchen.
+# DatabaseHelper. Die Testdatenbank nutzt aktuell Schema-Version 14,
+# Produktion nutzt Version 44. Vor Merge NICHT patchen.
 ```
 
 Wenn einer der drei Schritte scheitert: **nicht committen**. Fix zuerst, dann erneut prüfen.
@@ -572,10 +572,10 @@ Relevante Bereiche, auf die du achten solltest:
 
 6. **Weitere Findings dokumentiert** (offen, nicht in diesem Fix)
    - HR-010: AddGrowScreen `didChangeDependencies` setzt Default-Name → Test "Grow Pflichtfeld leer" testet einen unmöglichen Zustand. Klärungsbedarf mit Daniel.
-   - HR-011: AddHarvestScreen `_formKey.validate()` ist No-Op (kein einziger Validator-Param)
+   - HR-011: ERLEDIGT 2026-11-09 — AddHarvestScreen validiert optionales Nassgewicht mit lokalisiertem Fehlertext.
    - HR-012: AddHarvestScreen `_save()` macht Provider-Reload ohne `await` direkt vor Navigation → potenzielle Folge-Exception in Tests
    - VC-T-006: Lokaler Branch `fix/d-001-auto-archive` ungeprüft
-   - VC-T-008: Doku-Drift pubspec-Header sagt "v37 (stable)", Code läuft auf v43
+   - VC-T-008: Doku-Drift im pubspec-Header
 
 ### 11.2 — Aktueller Working-Tree-Stand
 
@@ -639,7 +639,7 @@ flutter test integration_test/app_test.dart -d RFCX20J1PEX --reporter expanded 2
 **Offen (Major) — vor Phase-5-Commit klären:**
 - ⏳ VC-T-005 (Live-Run-Verifikation) — Re-Run pending, **Schritt 11.3**
 - ⚠️ HR-010 (Grow-Default-Name macht Test sinnlos) — Klärung Daniel
-- ⚠️ HR-011 (AddHarvestScreen Form-Validator No-Op) — separater Fix
+- ✅ HR-011 (AddHarvestScreen Form-Validator No-Op) — ERLEDIGT 2026-11-09.
 - ⚠️ HR-012 (AddHarvestScreen Provider-Race) — separater Fix
 
 **Offen (Minor, Backlog) — nicht messe-blockierend:**
@@ -648,7 +648,7 @@ flutter test integration_test/app_test.dart -d RFCX20J1PEX --reporter expanded 2
 - VC-T-001 (Code-Duplikation `scrollToText`/`scrollToKey`)
 - VC-T-002 (try/catch in `setUpAll` fehlt)
 - VC-T-006 (Branch `fix/d-001-auto-archive` ungesichtet)
-- VC-T-008 (Doku-Drift pubspec-Header)
+- VC-T-008 (Doku-Drift pubspec-Header) — ERLEDIGT 2026-11-09: Header auf Schema v44 aktualisiert.
 - HR-007 (Dropdown-Test-Stabilität)
 - HR-008 (toter `enterTextByLabel`-Helper)
 
@@ -705,11 +705,11 @@ Beobachtungen aus Phase-3/5-Arbeit, die über aktuellen Scope hinausgehen:
 
 3. **CI/CD: GitHub Actions für PRs** — Minimal: `flutter analyze` + `flutter test` auf jedem PR. **Begründung:** Aktuell gibt's keine maschinelle Validierung; jede QS muss manuell getriggert werden — bei Mehr-Personen-Workflow (Daniel + Admin) Risiko-Multiplikator.
 
-4. **Schema-Doku-Drift bereinigen** — pubspec-Header sagt "Database schema v37 (stable)", Code läuft auf v43. v21–v34-Lücke im Migration-Chain dokumentieren oder als No-Op-Migrationen einziehen. **Begründung:** Verwirrung bei neuen Mitwirkenden, potenzielle Probleme bei Backup-Restore aus alten Versionen.
+4. **TEILWEISE ERLEDIGT (2026-11-09):** pubspec-Header auf Schema v44 aktualisiert. v21–v34-Lücke in der Migration-Chain bleibt offen und muss separat geklärt werden. **Begründung:** Verwirrung bei neuen Mitwirkenden, potenzielle Probleme bei Backup-Restore aus alten Versionen.
 
-5. **CleanUp `flutter_riverpod` als dev_dep falls ungenutzt** — In `pubspec.yaml` als dev_dependency, aber kein `flutter_riverpod`-Import im App-Code sichtbar. Wahrscheinlich Altlast aus Architektur-Experiment. **Begründung:** Kleinerer Dependency-Tree, weniger Verwirrung über State-Management-Ansatz.
+5. **ERLEDIGT (2026-11-09):** `flutter_riverpod` hatte keinen Code-Import und wurde aus `pubspec.yaml` und `pubspec.lock` entfernt.
 
-6. **AddHarvestScreen sauber: Validators oder Form-Wrapper entfernen** — HR-011: aktuell `_formKey.validate()` ohne Effekt (kein einziger `validator:`-Param an PlantryFormFields). Entweder Validators ergänzen (z.B. WetWeight: positives Double) oder Form-Wrapper komplett raus. **Begründung:** Aktuell trügerisches Form-Konstrukt.
+6. **ERLEDIGT (2026-11-09):** AddHarvestScreen validiert das optionale Nassgewicht (0,1–10.000 g); der Fehlertext ist lokalisiert und leere Eingabe bleibt zulässig.
 
 7. **Lazy-ListView vs. Form-Pattern als Codebase-Konvention dokumentieren** — In `docs/DEVELOPMENT.md` einen Eintrag: "Forms mit Validators IMMER in `SingleChildScrollView`+`Column`, nie in `ListView`". **Begründung:** HR-009-Bug-Pattern verhindern bei zukünftigen Add/Edit-Screens.
 
@@ -763,7 +763,7 @@ Beobachtungen aus Phase-3/5-Arbeit, die über aktuellen Scope hinausgehen:
 **Major:**
 - **VC-T-009-VOL** — Settings-Driver-Refactor (key-basierte Selektoren auf Settings-Screen, Settings-eigener `scrollToText`-Anker). Re-Aktiviert die 3 geskippten Tests.
 - **HR-010 (App-UX-Frage)** — mit Daniel klären: Default-Name in AddGrowScreen sinnvoll oder Anti-Pattern?
-- **HR-011** — `AddHarvestScreen._formKey.validate()` ist No-Op (kein Validator). Entweder Validators ergänzen oder Form raus.
+- **HR-011** — ERLEDIGT 2026-11-09: `AddHarvestScreen` validiert Nassgewicht.
 - **HR-012** — `AddHarvestScreen._save()` macht Provider-Reload ohne `await` direkt vor Navigation, potenzielle Folge-Exception.
 
 **Minor:**
@@ -773,8 +773,8 @@ Beobachtungen aus Phase-3/5-Arbeit, die über aktuellen Scope hinausgehen:
 - VC-008-VOL, VC-009-VOL (aus P0/P1 weiterhin offen)
 
 **Doku-Drift:**
-- pubspec-Header sagt "v37 stable", Code v43. Migration-Chain v21–v34 klären.
-- `flutter_riverpod` als dev_dep prüfen — ungenutzte Altlast?
+- Migration-Chain v21–v34 klären; pubspec-Header ist auf Schema v44 aktualisiert.
+- `flutter_riverpod` als dev_dep prüfen — ERLEDIGT 2026-11-09, Dependency entfernt.
 
 ### 12.5 — Feature-Ideen (kuratiert für Daniel)
 
@@ -788,11 +788,11 @@ Beobachtungen aus Phase-3/5-Arbeit, die über aktuellen Scope hinausgehen:
 
 4. **Codebase-Konvention dokumentieren:** Forms mit Validators IMMER in `SingleChildScrollView`+`Column`, nie in `ListView`. Verhindert HR-009-Pattern bei neuen Screens.
 
-5. **AddHarvestScreen aufräumen** — entweder Validators ergänzen oder Form-Wrapper raus (HR-011).
+5. **ERLEDIGT (2026-11-09):** AddHarvestScreen-Validator für Nassgewicht ergänzt (HR-011).
 
-6. **`flutter_riverpod` aus `pubspec.yaml` raus**, falls ungenutzt — kleinerer Dependency-Tree.
+6. **ERLEDIGT (2026-11-09):** `flutter_riverpod` aus `pubspec.yaml` entfernt, da ungenutzt.
 
-7. **Schema-Doku-Drift bereinigen** — pubspec-Header v37 vs Code v43.
+7. **ERLEDIGT (2026-11-09):** Schema-Doku-Drift im pubspec-Header behoben; die v21–v34-Migrationslücke bleibt offen.
 
 ---
 

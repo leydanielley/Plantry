@@ -142,14 +142,14 @@ class _AddPlantScreenState extends State<AddPlantScreen> {
                       _t['add_plant_seed_type'],
                       _seedType,
                       SeedType.values,
-                      (v) => setState(() => _seedType = v!),
+                      (v) => setState(() => _seedType = v),
                     ),
                     const SizedBox(height: 16),
                     _dropdown<GenderType>(
                       _t['add_plant_gender'],
                       _genderType,
                       GenderType.values,
-                      (v) => setState(() => _genderType = v!),
+                      (v) => setState(() => _genderType = v),
                     ),
                     const SizedBox(height: 24),
 
@@ -160,7 +160,7 @@ class _AddPlantScreenState extends State<AddPlantScreen> {
                       Medium.values,
                       (v) {
                         setState(() {
-                          _medium = v!;
+                          _medium = v;
                           if (v != Medium.rdwc) _selectedRdwcSystemId = null;
                         });
                       },

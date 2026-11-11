@@ -1,4 +1,4 @@
-# Findings-Reconciliation — Stand 2026-05-05
+# Findings-Reconciliation — Stand 2026-11-09 (Review-Ausgangsstand 2026-05-05)
 
 Master-Quelle für den Status der externen Code-Review-Findings vom 21.04.2026
 (`FLUTTER_REVIEW_FINDINGS.md`). Hier konsolidiert: was ist erledigt, was ist
@@ -9,9 +9,9 @@ teilweise drin, was ist offen, plus Mapping zur internen Sprint-TODO
 
 | Status | Count |
 |---|---|
-| ✅ DONE | 46 |
-| 🟠 TEILWEISE | 6 |
-| 🔴 OFFEN | 15 |
+| ✅ DONE | 53 |
+| 🟠 TEILWEISE | 4 |
+| 🔴 OFFEN | 9 |
 | ❓ UNKLAR | 0 |
 
 ## Findings-Tabelle
@@ -20,15 +20,15 @@ teilweise drin, was ist offen, plus Mapping zur internen Sprint-TODO
 |---|---|---|---|---|---|
 | FR-A-001 | 🟡 | main.dart Migrations-Force-Clear-Workaround | 🔴 OFFEN | — | Root-Cause-Refactor; nicht in PHASE6 |
 | FR-A-002 | 🔴 | Pre-Migration-Backup ohne sauberen Rollback | ✅ DONE | f635de3 | partial-ZIP wird gelöscht |
-| FR-A-003 | 🟡 | SafeTableRebuild Idempotenz-Lücke | 🔴 OFFEN | — | Spot-Check: kein `DROP IF EXISTS ${name}_new` Preflight |
-| FR-A-004 | 🟡 | Migrationen v40–v43 nicht idempotent | 🔴 OFFEN | — | kein gezielter Commit |
+| FR-A-003 | 🟡 | SafeTableRebuild Idempotenz-Lücke | ✅ DONE | — | Entfernt stale `_new`-Tabelle vor CREATE; Regressionstest deckt Restart-Artefakt ab |
+| FR-A-004 | 🟡 | Migrationen v40–v44 nicht idempotent | ✅ DONE | — | v40 IF NOT EXISTS; v41–v44 PRAGMA guards; Wiederholungstest ergänzt |
 | FR-A-005 | 🟡 | Version-Gap v21–v34 | 🔴 OFFEN | — | nicht adressiert |
 | FR-A-006 | 🔴 | attemptRepair: execute statt rawQuery | ✅ DONE | c3e967f | Stage 1 Fix |
 | FR-A-007 | 🔴 | Hardcoded Android-Pfad Emergency-Backup | ✅ DONE | 7ff7d1b, df9d552, 6fb36e1 (= H10) | platform_aware + Android-Mirror |
-| FR-A-008 | 🟡 | Row-Count-Decrease nur Warning | 🔴 OFFEN | — | Spot-Check: safe_table_rebuild.dart:161 immer noch nur Warning |
+| FR-A-008 | 🟡 | Row-Count-Decrease nur Warning | ✅ DONE | — | Wirft vor dem Swap bei Datenverlust; Rollback-Regressionstest ergänzt |
 | FR-A-009 | 🟡 | isMigrationInProgress liefert false bei timeout | ✅ DONE | (vorhanden) | Spot-Check: version_manager.dart:253 erkennt 'timeout' Status |
 | FR-A-010 | 🟡 | Migration-Timeout pro Lauf, nicht kumulativ | 🔴 OFFEN | — | nicht in PHASE6 |
-| FR-A-011 | 🟡 | SchemaRegistry deckt nur v13 ab | 🟠 TEILWEISE | 2c34f8e (= H2) | v42/v43 ergänzt; v14–v41-Lücke bleibt |
+| FR-A-011 | 🟡 | SchemaRegistry deckt nur einzelne Versionen ab | 🟠 TEILWEISE | 2c34f8e (= H2) | v42–v44 ergänzt; Registry-Lücke v15–v41 und Migrations-Lücke v21–v34 bleiben |
 | FR-A-012 | 🟡 | nested Transactions in PlantRepository.save | ✅ DONE | 8872395 (= H13) | atomic read-modify-write |
 | FR-A-013 | 🟡 | PhotoRepository via `new` statt getIt | ✅ DONE | a1a1186 | RepositoryErrorHandler + interface fix |
 | FR-A-014 | 🟢 | Inkonsistente RepositoryErrorHandler-Nutzung | ✅ DONE | a1a1186 | gemeinsamer Commit mit FR-A-013 |
@@ -38,8 +38,8 @@ teilweise drin, was ist offen, plus Mapping zur internen Sprint-TODO
 | FR-B-004 | 🟡 | BackupService Future.wait ohne eagerError:false | ✅ DONE | 4156b83 | Stage 1 Fix |
 | FR-B-005 | 🟡 | Foto-Import nach DB-Commit nicht atomar | 🔴 OFFEN | — | nicht in PHASE6 |
 | FR-B-006 | 🔴 | Path-Traversal-Check ungenau | ✅ DONE | d7c7a4f | Stage 1 Fix |
-| FR-B-007 | 🟡 | NotificationService.initialize nicht thread-safe | 🔴 OFFEN | — | nicht adressiert |
-| FR-B-008 | 🟡 | reduce ohne Empty-Guard in Health/Warning | 🟠 TEILWEISE | 810e930 (= H15) | RDWC-Aggregations-Casts; Health/Warning unklar |
+| FR-B-007 | 🟡 | NotificationService.initialize nicht thread-safe | ✅ DONE | — | Gleichzeitige Aufrufe teilen ein In-flight-Future; Fehler werden weiter geloggt und spätere Aufrufe können erneut versuchen |
+| FR-B-008 | 🟡 | reduce ohne Empty-Guard in Health/Warning | ✅ DONE | — | Empty-/Längen-Guards vor allen HealthScoreService-/WarningService-Reduktionen verifiziert |
 | FR-B-009 | 🟡 | LogService Date-Fallbacks ohne Log | 🟠 TEILWEISE | (= M2) | als bewusste Entscheidung dokumentiert |
 | FR-B-010 | 🟡 | RawDbfParser ohne Bounds-Check | ✅ DONE | febcbe7 | Stage 1 Fix |
 | FR-B-011 | 🟢 | Notification ohne Interval-Validation | ✅ DONE | 709d61c | Stage 1 Fix |
@@ -56,19 +56,19 @@ teilweise drin, was ist offen, plus Mapping zur internen Sprint-TODO
 | FR-C-008 | 🟡 | NutrientCalculationConfig Magic Numbers | 🔴 OFFEN | — | nicht adressiert |
 | FR-C-009 | 🟡 | parseEnum silent Fallback | 🟠 TEILWEISE | (= M2) | dokumentiert als bewusst trivial; Enum/DateTime loggen |
 | FR-C-010 | 🟡 | Dashboard Future.wait ohne Per-Future-Handling | ✅ DONE | db4d97e, 154246d (= H8) | safeCount + per-future failure isolation |
-| FR-C-011 | 🟡 | Splash 10-min-Timeout ohne Retry | 🔴 OFFEN | — | nicht adressiert |
+| FR-C-011 | 🟡 | Splash 10-min-Timeout ohne Retry-UI | ✅ DONE | — | Bestehender Dialog bietet bis zu drei Init-Versuche und ManualRecoveryScreen; Finding war veraltet |
 | FR-C-012 | 🟡 | app_logger PII-Risiko | ✅ DONE | f999140 | PII truncation |
 | FR-C-013 | 🟡 | npkRatio Division-by-Zero | ✅ DONE | (vorhanden) | Spot-Check: `where(>0)` + `?? 1` Fallback + 0:0:0-Guard |
 | FR-C-014 | 🟡 | _importData ohne ZIP-Preflight | 🔴 OFFEN | — | nicht adressiert |
 | FR-C-015 | 🟡 | Reset-Backup-Pfad nicht prominent | ✅ DONE | f999140 | backup path dialog |
 | FR-C-016 | 🟢 | Enums ohne unknown-Marker | 🔴 OFFEN | — | nicht adressiert |
 | FR-C-017 | 🟢 | containerInfo kryptische Fallback-Meldung | 🔴 OFFEN | — | nicht adressiert |
-| FR-C-018 | 🟢 | PPM-Scale-Konstanten dupliziert | 🔴 OFFEN | — | nicht adressiert |
+| FR-C-018 | 🟢 | PPM-Scale-Konstanten dupliziert | ✅ DONE | — | Settings-Dialog nutzt zentrale `PpmScale.displayName`-Werte |
 | FR-C-019 | 🟡 | UnitConverter.ppmToEc ohne Division-Guard | ✅ DONE | (vorhanden) | Spot-Check: `conversionFactor` ist Konstante (500/700/640) |
 | FR-X-001 | 🟡 | main.dart unawaited save bei paused | ✅ DONE | 94d1fa3 | Stage 1 Fix |
 | FR-X-002 | 🟡 | _loadSettings schluckt Exception | ✅ DONE | 94d1fa3 | gemeinsamer Commit mit FR-X-001 |
 | FR-X-003 | 🟡 | Settings-State-Pattern-Inkonsistenz | 🔴 OFFEN | — | strukturelles Refactor |
-| FR-X-004 | 🟢 | flutter_riverpod in dev_dependencies | 🔴 OFFEN | — | nicht adressiert |
+| FR-X-004 | 🟢 | flutter_riverpod in dev_dependencies | ✅ DONE | — | Kein Code-Import; Dependency aus pubspec.yaml und pubspec.lock entfernt |
 | QA-001 | 🟡 | Stuck-Migration FORCE-CLEAR Race | 🔴 OFFEN | — | siehe FR-A-001 |
 | QA-002 | 🔴 | Emergency-Backup-Garantie fehlt | 🟠 TEILWEISE | 7ff7d1b, df9d552 | Pfad gefixt; Result-Typ statt String-Match offen |
 | QA-003 | 🟡 | Plant-Delete verwaiste Foto-Dateien | ✅ DONE | 67bcdbf (= K2) | Two-Phase-Delete |
@@ -112,47 +112,40 @@ Sicher etabliert:
 - **H10** = FR-A-007 (path_provider statt hardcoded)
 - **H13** = FR-A-012 (PlantRepository.save atomic transaction)
 - **H14** = QA-014 (Notification-Permission Resume)
-- **H15** = FR-B-008 (RDWC-Aggregations-Casts, partial)
 - **M2** = FR-B-009 + FR-C-009 (Plant.fromMap-Fallbacks)
 
 **Eigenfunde** (kein FR/QA-Mapping): K1, K3, K6, K7 + H3–H7, H9, H11, H12, H16
-sind aus Live-Tests bzw. KRITISCH-Sprint-Eigeninitiative entstanden.
+sind aus Live-Tests bzw. KRITISCH-Sprint-Eigeninitiative entstanden. H15
+(RDWC-Aggregations-Casts) ist ebenfalls ein Eigenfund.
 
-## Restarbeit für nächsten Sprint (15 OFFEN + 6 TEILWEISE)
+## Restarbeit für nächsten Sprint (9 OFFEN + 4 TEILWEISE)
 
 **Migrations-Pipeline-Refactor (Major-Cluster):**
 - FR-A-001 (Force-Clear Workaround → MigrationManager fix)
-- FR-A-003 (SafeTableRebuild Idempotenz-Preflight)
-- FR-A-004 (v40–v43 idempotent machen)
 - FR-A-005 (Version-Gap v21–v34 untersuchen)
-- FR-A-008 (Row-Count-Decrease als throw+rollback statt Warning)
 - FR-A-010 (Migration-Timeout kumulativ)
-- FR-A-011 (Schema-Versionen v14–v41 nachreichen)
+- FR-A-011 (SchemaRegistry-Lücke v15–v41 nachreichen)
 
 **Concurrency / Race-Conditions:**
 - FR-B-002 (Provider-Lock-Strategie)
 - FR-B-005 (Foto-Import atomar mit DB-Commit)
-- FR-B-007 (NotificationService.initialize thread-safe)
 - FR-B-014 (LogService _validatePhotos TOCTOU)
 - QA-001 (Stuck-Migration Race, = FR-A-001)
 - QA-004 (Foto-Race Auswahl/Commit)
 
 **State / Pattern:**
 - FR-X-003 (Settings-State-Vereinheitlichung)
-- FR-X-004 (flutter_riverpod von dev_deps in deps)
 - M10/N2 (`.then()` vs `await` Stil-Mix übergreifend)
 - M11 (DT-Token Drift)
 
 **Validation / UX:**
 - FR-C-008 (NutrientCalculationConfig Konstanten)
-- FR-C-011 (Splash Retry statt 10-min-Timeout)
 - FR-C-014 (ZIP-Preflight bei Import)
-- FR-C-016/017/018 (Enum-Marker, container Fallback, PPM-Konstanten)
+- FR-C-016/017 (Enum-Marker, container Fallback)
 - QA-005/007/008/013/015 (Dünger-Units, Harvest-Validation, RDWC-Form, Timezone, DBF-Duplicates)
 
 **Teilweise erledigt — Restscope:**
-- FR-A-011 (H2): v14–v41 ergänzen
-- FR-B-008 (H15): Health/Warning-Reduce noch zu prüfen
+- FR-A-011 (H2): fehlende SchemaRegistry-Versionen v15–v41 klären/ergänzen
 - FR-B-009/FR-C-009 (M2): aktuell als "bewusst" — wenn das nicht reicht, vollständig loggen
 - QA-002: String-Match → Enum-Result für Backup-Garantie
 - QA-009 (H8): rdwc_analytics-Screen explizit prüfen

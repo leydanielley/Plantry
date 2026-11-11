@@ -89,7 +89,7 @@ class GrowProvider with ChangeNotifier {
 
       // Load plant counts for all grows
       if (growList.isNotEmpty) {
-        final growIds = growList.map((g) => g.id!).toList();
+        final growIds = growList.map((g) => g.id).toList();
         _plantCounts = await _repository.getPlantCountsForGrows(growIds);
       }
 
