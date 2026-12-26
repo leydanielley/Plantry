@@ -33,7 +33,7 @@ android {
     defaultConfig {
         applicationId = "com.plantry.growlog"
         minSdk = flutter.minSdkVersion  // Android 5.0 Lollipop (2014) - Maximum device compatibility
-        targetSdk = 35  // Android 15 - Required by Google Play Store (Nov 2024+)
+        targetSdk = 36  // Android 16 - Required by Google Play Store (Aug 2026+)
         versionCode = flutter.versionCode
         versionName = flutter.versionName
 
@@ -67,11 +67,11 @@ android {
             signingConfig = if (keystorePropertiesFile.exists()) {
                 signingConfigs.getByName("release")
             } else {
-                // Only warn when actually building release
                 val taskNames = gradle.startParameter.taskNames
                 if (taskNames.any { it.contains("Release", ignoreCase = true) }) {
-                    println("⚠️  WARNING: key.properties not found! Using debug signing.")
-                    println("⚠️  Create key.properties file for production release!")
+                    throw org.gradle.api.GradleException(
+                        "android/app/key.properties not found! Create it (see android/create_keystore.sh) before building a release."
+                    )
                 }
                 signingConfigs.getByName("debug")
             }

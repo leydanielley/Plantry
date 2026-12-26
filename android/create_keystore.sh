@@ -107,7 +107,7 @@ fi
 echo ""
 echo "Creating key.properties file..."
 
-cat > key.properties << EOF
+cat > app/key.properties << EOF
 storePassword=$KEYSTORE_PASSWORD
 keyPassword=$KEY_PASSWORD
 keyAlias=$KEY_ALIAS
@@ -121,7 +121,7 @@ echo "=========================================="
 echo ""
 echo "Files created:"
 echo "  - $KEYSTORE_FILE (your signing key)"
-echo "  - key.properties (configuration file)"
+echo "  - app/key.properties (configuration file)"
 echo ""
 echo "IMPORTANT - NEXT STEPS:"
 echo ""
