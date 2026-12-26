@@ -7,120 +7,138 @@ import 'dart:typed_data';
 import 'package:growlog_app/utils/app_logger.dart';
 
 class RawDbfParser {
+  /// Maximum allowed DBF file size (50 MB) to prevent OOM on malformed inputs.
+  static const int maxFileSizeBytes = 50 * 1024 * 1024;
+
+  /// Minimum valid dBase header size (32 bytes).
+  static const int minHeaderBytes = 32;
+
   /// Parse DBF file manually by reading bytes
   static Future<List<Map<String, String>>> parse(File file) async {
     try {
+      final statLength = await file.length();
+      if (statLength > maxFileSizeBytes) {
+        throw FormatException(
+          'DBF file exceeds maximum supported size (${statLength ~/ (1024 * 1024)} MB > 50 MB)',
+        );
+      }
+
       final bytes = await file.readAsBytes();
-      AppLogger.info('RawDbfParser', 'Read ${bytes.length} bytes from DBF');
+      return parseBytes(bytes);
+    } catch (e) {
+      AppLogger.error('RawDbfParser', 'Error parsing DBF', e);
+      rethrow;
+    }
+  }
 
-      // Read basic header info
-      final recordCount = ByteData.view(
-        bytes.buffer,
-      ).getUint32(4, Endian.little);
-      final headerLength = ByteData.view(
-        bytes.buffer,
-      ).getUint16(8, Endian.little);
-      final recordLength = ByteData.view(
-        bytes.buffer,
-      ).getUint16(10, Endian.little);
+  /// Parse DBF directly from byte buffer (facilitates unit testing & memory safety).
+  static List<Map<String, String>> parseBytes(Uint8List bytes) {
+    AppLogger.info('RawDbfParser', 'Read ${bytes.length} bytes from DBF');
 
-      AppLogger.info('RawDbfParser', 'Record count: $recordCount');
-      AppLogger.info('RawDbfParser', 'Record length: $recordLength');
-      AppLogger.info('RawDbfParser', 'Header length: $headerLength');
+    if (bytes.length < minHeaderBytes) {
+      throw FormatException(
+        'Invalid DBF file: header too short (${bytes.length} < $minHeaderBytes bytes)',
+      );
+    }
 
-      // Debug: Show first record marker and first 40 bytes of first record
-      if (headerLength < bytes.length) {
-        final firstRecordMarker = bytes[headerLength];
-        AppLogger.debug(
+    // Use sublistView so non-zero byte offsets on sliced Uint8Lists are respected.
+    final headerView = ByteData.sublistView(bytes);
+    final recordCount = headerView.getUint32(4, Endian.little);
+    final headerLength = headerView.getUint16(8, Endian.little);
+    final recordLength = headerView.getUint16(10, Endian.little);
+
+    AppLogger.info('RawDbfParser', 'Record count: $recordCount');
+    AppLogger.info('RawDbfParser', 'Record length: $recordLength');
+    AppLogger.info('RawDbfParser', 'Header length: $headerLength');
+
+    if (headerLength < minHeaderBytes || headerLength > bytes.length) {
+      throw FormatException(
+        'Invalid DBF header length: $headerLength (file size: ${bytes.length})',
+      );
+    }
+
+    final fields = _getHydroBuddyFields();
+    final int totalFieldSize = fields.fold(
+      0,
+      (sum, field) => sum + field.length,
+    );
+
+    if (recordLength < 1 + totalFieldSize) {
+      throw FormatException(
+        'Invalid HydroBuddy DBF record length: $recordLength (expected at least ${1 + totalFieldSize} bytes)',
+      );
+    }
+
+    // Read records — advance strictly by recordStart + recordLength on EVERY
+    // record so trailing padding/reserved bytes (e.g. 19 bytes in HydroBuddy's
+    // 681-byte record) never shift subsequent records!
+    final records = <Map<String, String>>[];
+    int offset = headerLength;
+
+    for (int i = 0; i < recordCount; i++) {
+      if (offset >= bytes.length) break;
+
+      final int recordStart = offset;
+      final int recordEnd = recordStart + recordLength;
+
+      final deleteFlag = bytes[recordStart];
+      // 0x1A = EOF marker, 0x0D = terminator
+      if (deleteFlag == 0x0D || deleteFlag == 0x1A) break;
+
+      // 0x2A = '*' deleted record marker
+      if (deleteFlag == 0x2A) {
+        offset = recordEnd;
+        continue;
+      }
+
+      if (recordEnd > bytes.length) {
+        AppLogger.warning(
           'RawDbfParser',
-          'First record marker at $headerLength: 0x${firstRecordMarker.toRadixString(16).padLeft(2, '0')}',
+          'Record $i truncated (needs $recordEnd bytes, file has ${bytes.length}) — discarding partial record',
         );
-        if (headerLength + 40 <= bytes.length) {
-          final preview = String.fromCharCodes(
-            bytes.sublist(headerLength + 1, headerLength + 41),
+        break;
+      }
+
+      int fieldOffset = recordStart + 1;
+      final record = <String, String>{};
+      bool truncated = false;
+
+      for (final field in fields) {
+        if (fieldOffset + field.length > recordEnd ||
+            fieldOffset + field.length > bytes.length) {
+          AppLogger.warning(
+            'RawDbfParser',
+            'Record $i truncated at field ${field.name} — discarding partial record',
           );
-          AppLogger.debug('RawDbfParser', 'First 40 bytes of data: "$preview"');
+          truncated = true;
+          break;
         }
-      }
 
-      // Use hardcoded HydroBuddy field structure
-      // Dynamic header parsing doesn't work for this proprietary DBF format
-      final fields = _getHydroBuddyFields();
-      AppLogger.info(
-        'RawDbfParser',
-        'Using hardcoded HydroBuddy structure (${fields.length} fields)',
-      );
-
-      // Calculate total field size for validation
-      final int totalFieldSize = fields.fold(
-        0,
-        (sum, field) => sum + field.length,
-      );
-      AppLogger.debug(
-        'RawDbfParser',
-        'Total field size: $totalFieldSize bytes (record size: ${recordLength - 1} bytes)',
-      );
-
-      for (int i = 0; i < 5 && i < fields.length; i++) {
-        AppLogger.debug(
-          'RawDbfParser',
-          'Field $i: ${fields[i].name} (${fields[i].type}, len=${fields[i].length})',
+        final fieldBytes = bytes.sublist(
+          fieldOffset,
+          fieldOffset + field.length,
         );
+        final value = String.fromCharCodes(fieldBytes).trim();
+        record[field.name] = value;
+        fieldOffset += field.length;
       }
 
-      // Read records
-      final records = <Map<String, String>>[];
-      int offset = headerLength;
-
-      for (int i = 0; i < recordCount; i++) {
-        if (offset >= bytes.length) break;
-
-        // Check for deleted record marker (0x2A = *)
-        final deleteFlag = bytes[offset];
-        if (deleteFlag == 0x2A) {
-          offset += recordLength;
-          continue;
-        }
-
-        // Skip record marker (0x20 = space for active records, 0x0D = terminator)
-        if (deleteFlag == 0x0D) break; // End of records
-        offset++;
-
-        final record = <String, String>{};
-        bool truncated = false;
-        for (final field in fields) {
-          if (offset + field.length > bytes.length) {
-            AppLogger.warning(
-              'RawDbfParser',
-              'Record $i truncated at field ${field.name} — discarding partial record',
-            );
-            truncated = true;
-            break;
-          }
-
-          final fieldBytes = bytes.sublist(offset, offset + field.length);
-          final value = String.fromCharCodes(fieldBytes).trim();
-          record[field.name] = value;
-          offset += field.length;
-        }
-
-        if (!truncated) records.add(record);
-
-        // Log first 3 records for debugging
+      if (!truncated) {
+        records.add(record);
         if (i < 3) {
           AppLogger.debug('RawDbfParser', 'Record $i: ${record['NAME']}');
         }
       }
 
-      AppLogger.info(
-        'RawDbfParser',
-        'Successfully parsed ${records.length} records',
-      );
-      return records;
-    } catch (e) {
-      AppLogger.error('RawDbfParser', 'Error parsing DBF', e);
-      rethrow;
+      // Always advance to the exact start of the next fixed-width DBF record.
+      offset = recordEnd;
     }
+
+    AppLogger.info(
+      'RawDbfParser',
+      'Successfully parsed ${records.length} records',
+    );
+    return records;
   }
 
   /// Get hardcoded HydroBuddy field structure

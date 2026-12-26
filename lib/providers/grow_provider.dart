@@ -49,6 +49,11 @@ class GrowProvider with ChangeNotifier {
   /// ✅ CRITICAL FIX: Lock to prevent concurrent state modifications
   final _saveLock = Lock();
 
+  int _growsLoadGen = 0;
+  int _growLoadGen = 0;
+  bool _lastIncludeArchived = false;
+  String? _lastError;
+
   /// List of all grows
   AsyncValue<List<Grow>> _grows = const Loading();
 
@@ -65,6 +70,7 @@ class GrowProvider with ChangeNotifier {
   AsyncValue<List<Grow>> get grows => _grows;
   AsyncValue<Grow> get currentGrow => _currentGrow;
   Map<int, int> get plantCounts => _plantCounts;
+  String? get lastError => _lastError;
 
   // ═══════════════════════════════════════════
   // ACTIONS
@@ -78,6 +84,8 @@ class GrowProvider with ChangeNotifier {
       'includeArchived=$includeArchived',
     );
 
+    final gen = ++_growsLoadGen;
+    _lastIncludeArchived = includeArchived;
     _grows = const Loading();
     _safeNotifyListeners();
 
@@ -85,16 +93,29 @@ class GrowProvider with ChangeNotifier {
       final growList = await _repository.getAll(
         includeArchived: includeArchived,
       );
-      _grows = Success(growList);
-
-      // Load plant counts for all grows
-      if (growList.isNotEmpty) {
-        final growIds = growList.map((g) => g.id!).toList();
-        _plantCounts = await _repository.getPlantCountsForGrows(growIds);
+      if (gen != _growsLoadGen) {
+        return;
       }
+
+      // Load plant counts for all grows (reset when empty to avoid stale counts)
+      final counts = growList.isNotEmpty
+          ? await _repository.getPlantCountsForGrows(
+              growList.map((g) => g.id!).toList(),
+            )
+          : <int, int>{};
+      if (gen != _growsLoadGen) {
+        return;
+      }
+
+      _grows = Success(growList);
+      _plantCounts = counts;
 
       AppLogger.info('GrowProvider', 'Loaded ${growList.length} grows');
     } catch (e, stack) {
+      if (gen != _growsLoadGen) {
+        return;
+      }
+      _lastError = e.toString();
       _grows = Error('Failed to load grows', e, stack);
       AppLogger.error('GrowProvider', 'Failed to load grows', e, stack);
     }
@@ -106,11 +127,15 @@ class GrowProvider with ChangeNotifier {
   Future<void> loadGrow(int id) async {
     AppLogger.debug('GrowProvider', 'Loading grow', id);
 
+    final gen = ++_growLoadGen;
     _currentGrow = const Loading();
     _safeNotifyListeners();
 
     try {
       final grow = await _repository.getById(id);
+      if (gen != _growLoadGen) {
+        return;
+      }
       if (grow == null) {
         _currentGrow = Error('Grow not found with ID: $id');
       } else {
@@ -118,6 +143,10 @@ class GrowProvider with ChangeNotifier {
         AppLogger.info('GrowProvider', 'Loaded grow', grow.name);
       }
     } catch (e, stack) {
+      if (gen != _growLoadGen) {
+        return;
+      }
+      _lastError = e.toString();
       _currentGrow = Error('Failed to load grow', e, stack);
       AppLogger.error('GrowProvider', 'Failed to load grow', e, stack);
     }
@@ -131,17 +160,19 @@ class GrowProvider with ChangeNotifier {
     AppLogger.debug('GrowProvider', 'Creating grow', grow.name);
 
     return await _saveLock.synchronized(() async {
+      _lastError = null;
       try {
         final id = await _repository.create(grow);
         final createdGrow = grow.copyWith(id: id);
         _currentGrow = Success(createdGrow);
 
         // Reload grows list to reflect changes
-        await loadGrows();
+        await loadGrows(includeArchived: _lastIncludeArchived);
 
         AppLogger.info('GrowProvider', '✅ Grow created', grow.name);
         return true;
       } catch (e, stack) {
+        _lastError = e.toString();
         AppLogger.error('GrowProvider', 'Failed to create grow', e, stack);
         return false;
       }
@@ -154,6 +185,7 @@ class GrowProvider with ChangeNotifier {
     AppLogger.debug('GrowProvider', 'Updating grow', grow.name);
 
     return await _saveLock.synchronized(() async {
+      _lastError = null;
       try {
         await _repository.update(grow);
 
@@ -165,11 +197,12 @@ class GrowProvider with ChangeNotifier {
         }
 
         // Reload grows list to reflect changes
-        await loadGrows();
+        await loadGrows(includeArchived: _lastIncludeArchived);
 
         AppLogger.info('GrowProvider', '✅ Grow updated', grow.name);
         return true;
       } catch (e, stack) {
+        _lastError = e.toString();
         AppLogger.error('GrowProvider', 'Failed to update grow', e, stack);
         return false;
       }
@@ -182,6 +215,7 @@ class GrowProvider with ChangeNotifier {
     AppLogger.debug('GrowProvider', 'Deleting grow', id);
 
     return await _saveLock.synchronized(() async {
+      _lastError = null;
       try {
         await _repository.delete(id);
 
@@ -193,11 +227,12 @@ class GrowProvider with ChangeNotifier {
         }
 
         // Reload grows list
-        await loadGrows();
+        await loadGrows(includeArchived: _lastIncludeArchived);
 
         AppLogger.info('GrowProvider', '✅ Grow deleted', id);
         return true;
       } catch (e, stack) {
+        _lastError = e.toString();
         AppLogger.error('GrowProvider', 'Failed to delete grow', e, stack);
         return false;
       }
@@ -210,15 +245,23 @@ class GrowProvider with ChangeNotifier {
     AppLogger.debug('GrowProvider', 'Archiving grow', id);
 
     return await _saveLock.synchronized(() async {
+      _lastError = null;
       try {
         await _repository.archive(id);
 
+        if (_currentGrow case Success(:final data)) {
+          if (data.id == id) {
+            _currentGrow = Success(data.copyWith(archived: true));
+          }
+        }
+
         // Reload to reflect changes
-        await loadGrows();
+        await loadGrows(includeArchived: _lastIncludeArchived);
 
         AppLogger.info('GrowProvider', '✅ Grow archived', id);
         return true;
       } catch (e, stack) {
+        _lastError = e.toString();
         AppLogger.error('GrowProvider', 'Failed to archive grow', e, stack);
         return false;
       }
@@ -231,15 +274,23 @@ class GrowProvider with ChangeNotifier {
     AppLogger.debug('GrowProvider', 'Unarchiving grow', id);
 
     return await _saveLock.synchronized(() async {
+      _lastError = null;
       try {
         await _repository.unarchive(id);
 
+        if (_currentGrow case Success(:final data)) {
+          if (data.id == id) {
+            _currentGrow = Success(data.copyWith(archived: false));
+          }
+        }
+
         // Reload to reflect changes
-        await loadGrows();
+        await loadGrows(includeArchived: _lastIncludeArchived);
 
         AppLogger.info('GrowProvider', '✅ Grow unarchived', id);
         return true;
       } catch (e, stack) {
+        _lastError = e.toString();
         AppLogger.error('GrowProvider', 'Failed to unarchive grow', e, stack);
         return false;
       }
@@ -256,6 +307,7 @@ class GrowProvider with ChangeNotifier {
     );
 
     return await _saveLock.synchronized(() async {
+      _lastError = null;
       try {
         await _repository.updatePhaseForAllPlants(growId, newPhase);
 
@@ -273,6 +325,7 @@ class GrowProvider with ChangeNotifier {
         );
         return true;
       } catch (e, stack) {
+        _lastError = e.toString();
         AppLogger.error(
           'GrowProvider',
           'Failed to update phase for plants',
@@ -292,7 +345,7 @@ class GrowProvider with ChangeNotifier {
   /// Refresh all data
   Future<void> refresh() async {
     AppLogger.debug('GrowProvider', 'Refreshing all grow data');
-    await loadGrows();
+    await loadGrows(includeArchived: _lastIncludeArchived);
   }
 
   /// Clear current grow selection

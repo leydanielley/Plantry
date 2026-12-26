@@ -103,13 +103,14 @@ class _ArchiveScreenState extends State<ArchiveScreen>
   }
 
   Widget _buildList(List<dynamic> items, IconData icon) {
-    if (items.isEmpty)
+    if (items.isEmpty) {
       return Center(
         child: Text(
           _t['no_entries'],
           style: const TextStyle(color: DT.textTertiary),
         ),
       );
+    }
     return ListView.builder(
       padding: const EdgeInsets.all(16),
       itemCount: items.length,

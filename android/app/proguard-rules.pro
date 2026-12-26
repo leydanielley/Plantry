@@ -39,9 +39,12 @@
 # FileProvider
 -keep class androidx.core.content.FileProvider { *; }
 
-# Notifications
+# Notifications & flutter_local_notifications (Gson reflection for scheduled alarms)
 -keep class androidx.core.app.NotificationCompat { *; }
 -keep class androidx.core.app.NotificationManagerCompat { *; }
+-keep class com.dexterous.** { *; }
+-keep class com.google.gson.reflect.TypeToken { *; }
+-keep class * extends com.google.gson.reflect.TypeToken
 
 # SharedPreferences
 -keep class android.content.SharedPreferences { *; }

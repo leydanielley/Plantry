@@ -80,125 +80,126 @@ class MigrationManager {
       'from v$oldVersion to v$newVersion (timeout: ${timeout.inMinutes}min)',
     );
 
-    // Mark migration as in progress
+    // Mark migration as in progress — EVERY exit path below MUST transition
+    // status to either 'completed' or 'failed' so 'in_progress' never leaks.
     await VersionManager.markMigrationInProgress();
 
-    // Pre-flight check: verify schema definition exists for target version.
-    // Ab minRequiredSchemaVersion ist eine SchemaDefinition Pflicht — sonst
-    // läuft die Migration ohne Sicherheitsnetz und ein Bug bleibt unerkannt
-    // bis die App auf der korrupten DB crasht (Bug H2 aus dem Review).
-    final hasSchemaDefinition = SchemaRegistry.getSchema(newVersion) != null;
-    if (!hasSchemaDefinition) {
-      if (newVersion >= SchemaRegistry.minRequiredSchemaVersion) {
-        AppLogger.error(
-          'MigrationManager',
-          '❌ No schema definition for v$newVersion — refuse to migrate',
-          'Add SchemaRegistry.schemaV$newVersion before shipping.',
-        );
-        throw MigrationException(
-          'Migration aborted: SchemaRegistry has no definition for v$newVersion. '
-          'Add it to lib/database/schema_registry.dart before deploying.',
-          oldVersion: oldVersion,
-          newVersion: newVersion,
-          error: 'Missing schema definition',
-        );
-      }
-      AppLogger.warning(
-        'MigrationManager',
-        '⚠️ No schema definition for v$newVersion (legacy gap v21-v35)',
-        'Validation will be skipped — accepted only for historical migrations.',
-      );
-    }
-
-    // Step 1: Create automatic backup before migration.
-    // Backup must succeed unless the database is empty (fresh install).
     String? backupPath;
     try {
-      backupPath = await _createPreMigrationBackup(db);
-      AppLogger.info(
-        'MigrationManager',
-        '✅ Pre-migration backup created',
-        backupPath,
-      );
-
-      final isValid = await _verifyBackup(backupPath);
-      if (!isValid) {
-        throw Exception(
-          'Backup verification failed! File exists but appears corrupted or incomplete.',
+      // Pre-flight check: verify schema definition exists for target version.
+      // Ab minRequiredSchemaVersion ist eine SchemaDefinition Pflicht — sonst
+      // läuft die Migration ohne Sicherheitsnetz und ein Bug bleibt unerkannt
+      // bis die App auf der korrupten DB crasht (Bug H2 aus dem Review).
+      final hasSchemaDefinition = SchemaRegistry.getSchema(newVersion) != null;
+      if (!hasSchemaDefinition) {
+        if (newVersion >= SchemaRegistry.minRequiredSchemaVersion) {
+          AppLogger.error(
+            'MigrationManager',
+            '❌ No schema definition for v$newVersion — refuse to migrate',
+            'Add SchemaRegistry.schemaV$newVersion before shipping.',
+          );
+          throw MigrationException(
+            'Migration aborted: SchemaRegistry has no definition for v$newVersion. '
+            'Add it to lib/database/schema_registry.dart before deploying.',
+            oldVersion: oldVersion,
+            newVersion: newVersion,
+            error: 'Missing schema definition',
+          );
+        }
+        AppLogger.warning(
+          'MigrationManager',
+          '⚠️ No schema definition for v$newVersion (legacy gap v21-v35)',
+          'Validation will be skipped — accepted only for historical migrations.',
         );
       }
-      AppLogger.info('MigrationManager', '✅ Backup verified successfully');
-    } catch (e, stackTrace) {
-      AppLogger.error(
-        'MigrationManager',
-        '❌ Failed to create pre-migration backup',
-        e,
-        stackTrace,
-      );
 
-      // Delete partial/corrupt backup file to avoid a future restore
-      // mistaking it for a valid backup. Wenn DELETE fehlschlägt → loggen,
-      // sonst landen verwaiste Half-Backups im Ordner und können später
-      // einen Restore in einen unklaren State führen.
-      if (backupPath != null) {
-        try {
-          final f = File(backupPath);
-          if (await f.exists()) await f.delete();
-        } catch (cleanupError) {
+      // Step 1: Create automatic backup before migration.
+      // Backup must succeed unless the database is empty (fresh install).
+      try {
+        backupPath = await _createPreMigrationBackup(db);
+        AppLogger.info(
+          'MigrationManager',
+          '✅ Pre-migration backup created',
+          backupPath,
+        );
+
+        final isValid = await _verifyBackup(backupPath);
+        if (!isValid) {
+          throw Exception(
+            'Backup verification failed! File exists but appears corrupted or incomplete.',
+          );
+        }
+        AppLogger.info('MigrationManager', '✅ Backup verified successfully');
+      } catch (e, stackTrace) {
+        AppLogger.error(
+          'MigrationManager',
+          '❌ Failed to create pre-migration backup',
+          e,
+          stackTrace,
+        );
+
+        // Delete partial/corrupt backup file to avoid a future restore
+        // mistaking it for a valid backup.
+        if (backupPath != null) {
+          try {
+            final f = File(backupPath);
+            if (await f.exists()) await f.delete();
+          } catch (cleanupError) {
+            AppLogger.warning(
+              'MigrationManager',
+              'Failed to delete corrupt pre-migration backup',
+              cleanupError,
+            );
+          }
+          backupPath = null;
+        }
+
+        // Check if database has any data
+        final hasData = await _databaseHasData(db);
+
+        if (hasData) {
+          AppLogger.error(
+            'MigrationManager',
+            '🛑 REFUSING to migrate: Backup failed and database contains data',
+          );
+          throw Exception(
+            'Cannot migrate: Pre-migration backup failed and database contains data. '
+            'Migration is too risky without a backup. Please free up storage space or check app permissions.',
+          );
+        } else {
+          // Database is empty (fresh install), safe to continue
           AppLogger.warning(
             'MigrationManager',
-            'Failed to delete corrupt pre-migration backup',
-            cleanupError,
+            '⚠️ Backup failed but database is empty (fresh install), continuing...',
           );
         }
       }
 
-      // Check if database has any data
-      final hasData = await _databaseHasData(db);
+      // Step 2: Get migrations that need to run
+      final migrationsToRun =
+          migrations
+              .where((m) => m.version > oldVersion && m.version <= newVersion)
+              .toList()
+            ..sort((a, b) => a.version.compareTo(b.version));
 
-      if (hasData) {
-        AppLogger.error(
-          'MigrationManager',
-          '🛑 REFUSING to migrate: Backup failed and database contains data',
-        );
-        throw Exception(
-          'Cannot migrate: Pre-migration backup failed and database contains data. '
-          'Migration is too risky without a backup. Please free up storage space or check app permissions.',
-        );
-      } else {
-        // Database is empty (fresh install), safe to continue
+      if (migrationsToRun.isEmpty) {
         AppLogger.warning(
           'MigrationManager',
-          '⚠️ Backup failed but database is empty (fresh install), continuing...',
+          'No migrations found',
+          'oldVersion=$oldVersion, newVersion=$newVersion',
         );
+        await VersionManager.markMigrationCompleted(dbVersion: newVersion);
+        return;
       }
-    }
 
-    // Step 2: Get migrations that need to run
-    final migrationsToRun =
-        migrations
-            .where((m) => m.version > oldVersion && m.version <= newVersion)
-            .toList()
-          ..sort((a, b) => a.version.compareTo(b.version));
-
-    if (migrationsToRun.isEmpty) {
-      AppLogger.warning(
+      AppLogger.info(
         'MigrationManager',
-        'No migrations found',
-        'oldVersion=$oldVersion, newVersion=$newVersion',
+        'Found ${migrationsToRun.length} migrations to run',
+        migrationsToRun.map((m) => 'v${m.version}').join(', '),
       );
-      return;
-    }
 
-    AppLogger.info(
-      'MigrationManager',
-      'Found ${migrationsToRun.length} migrations to run',
-      migrationsToRun.map((m) => 'v${m.version}').join(', '),
-    );
-
-    // Step 3: Run migrations sequentially inside a transaction (with timeout).
-    // Schema validation happens INSIDE the transaction so it can be rolled back on failure.
-    try {
+      // Step 3: Run migrations sequentially inside a transaction (with timeout).
+      // Schema validation happens INSIDE the transaction so it can be rolled back on failure.
       await db
           .transaction((txn) async {
             int currentStep = 0;
@@ -216,9 +217,6 @@ class MigrationManager {
               );
 
               try {
-                // Run migration with per-migration timeout.
-                // Using the class-level constant rather than the caller-supplied
-                // timeout so every migration gets a predictable, uniform budget.
                 await migration
                     .up(txn)
                     .timeout(
@@ -300,16 +298,9 @@ class MigrationManager {
               );
             }
 
-            // 3c. Mark migration as completed (only reached if validation passed)
-            await VersionManager.markMigrationCompleted(dbVersion: newVersion);
-
             // Transaction commits here
           })
           .timeout(
-            // Total budget = per-migration budget × count, capped at the hard max.
-            // This ensures that upgrading across many placeholder versions
-            // (e.g. v20 → v44) does not consume an unreasonable amount of time
-            // while still giving each real migration its full per-step budget.
             () {
               final computed = _perMigrationTimeout * migrationsToRun.length;
               return computed.inMilliseconds < _maxTotalTimeout.inMilliseconds
@@ -322,9 +313,23 @@ class MigrationManager {
             },
           );
 
+      // 3c. Verify physical DB integrity AFTER commit before marking completed
+      final integrityOk = await verifyDatabase(db);
+      if (!integrityOk) {
+        throw MigrationException(
+          'Post-commit database integrity check failed for v$newVersion.',
+          oldVersion: oldVersion,
+          newVersion: newVersion,
+          error: 'PRAGMA integrity_check failed',
+          backupPath: backupPath,
+        );
+      }
+
+      await VersionManager.markMigrationCompleted(dbVersion: newVersion);
+
       AppLogger.info(
         'MigrationManager',
-        '✅ Migration transaction committed successfully',
+        '✅ Migration transaction committed and verified successfully',
       );
     } catch (e, stack) {
       AppLogger.error(
@@ -334,14 +339,17 @@ class MigrationManager {
         stack,
       );
 
-      // Mark migration as failed
+      // Always mark migration as failed so 'in_progress' never leaks
       await VersionManager.markMigrationFailed(
         fromVersion: oldVersion,
         toVersion: newVersion,
         error: e.toString(),
       );
 
-      // Show user-friendly error
+      if (e is MigrationException) {
+        rethrow;
+      }
+
       throw MigrationException(
         'Database migration failed. Your data is safe. '
         'Please contact support if this persists.',

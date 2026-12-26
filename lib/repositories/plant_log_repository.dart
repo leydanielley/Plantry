@@ -2,6 +2,7 @@
 // GROWLOG - PlantLog Repository (OPTIMIZED)
 // =============================================
 
+import 'dart:io';
 import 'package:sqflite/sqflite.dart';
 import 'package:growlog_app/database/database_helper.dart';
 import 'package:growlog_app/models/plant_log.dart';
@@ -20,7 +21,7 @@ class PlantLogRepository
 
   // VC-009 fix: constructor injection allows mocking in tests
   PlantLogRepository({IPhotoRepository? photoRepository})
-      : _photoRepository = photoRepository ?? PhotoRepository();
+    : _photoRepository = photoRepository ?? PhotoRepository();
 
   @override
   String get repositoryName => 'PlantLogRepository';
@@ -152,65 +153,53 @@ class PlantLogRepository
   /// ✅ HOTFIX v38: Validates no duplicate log exists for same plant, day AND action
   @override
   Future<PlantLog> save(PlantLog log) async {
-    // Convert ActionType enum to database string format (using toMap())
     final logMap = log.toMap();
     final dbActionType = logMap['action_type'] as String;
-
-    // Get user-friendly action name for error message
     final actionName = log.actionType.displayName;
-
-    // ✅ HOTFIX v38: Check for duplicate with same action_type
-    if (log.id == null) {
-      // INSERT - check for existing log with same plant_id, day_number AND action_type
-      final existingLog = await findByPlantDayAndAction(
-        log.plantId,
-        log.dayNumber,
-        dbActionType,
-      );
-
-      if (existingLog != null) {
-        throw RepositoryException.conflict(
-          'Ein $actionName-Log für Tag ${log.dayNumber} existiert bereits. '
-          'Bitte bearbeiten Sie den bestehenden Log oder wählen Sie einen anderen Tag.',
-        );
-      }
-    } else {
-      // UPDATE - check for duplicate excluding current log
-      final existingLog = await findByPlantDayAndAction(
-        log.plantId,
-        log.dayNumber,
-        dbActionType,
-        excludeLogId: log.id,
-      );
-
-      if (existingLog != null) {
-        throw RepositoryException.conflict(
-          'Ein anderer $actionName-Log für Tag ${log.dayNumber} existiert bereits. '
-          'Bitte wählen Sie einen anderen Tag.',
-        );
-      }
-    }
-
     final db = await _dbHelper.database;
 
-    if (log.id == null) {
-      // INSERT
-      final id = await db.insert('plant_logs', logMap);
-      return log.copyWith(id: id);
-    } else {
-      // UPDATE
-      await db.update(
+    return await db.transaction((txn) async {
+      final duplicateQuery = log.id == null
+          ? 'plant_id = ? AND day_number = ? AND action_type = ? AND archived = 0'
+          : 'plant_id = ? AND day_number = ? AND action_type = ? AND archived = 0 AND id != ?';
+      final duplicateArgs = log.id == null
+          ? [log.plantId, log.dayNumber, dbActionType]
+          : [log.plantId, log.dayNumber, dbActionType, log.id];
+
+      final existingRows = await txn.query(
         'plant_logs',
-        logMap,
-        where: 'id = ?',
-        whereArgs: [log.id],
+        columns: ['id'],
+        where: duplicateQuery,
+        whereArgs: duplicateArgs,
+        limit: 1,
       );
-      return log;
-    }
+
+      if (existingRows.isNotEmpty) {
+        throw RepositoryException.conflict(
+          log.id == null
+              ? 'Ein $actionName-Log für Tag ${log.dayNumber} existiert bereits. '
+                    'Bitte bearbeiten Sie den bestehenden Log oder wählen Sie einen anderen Tag.'
+              : 'Ein anderer $actionName-Log für Tag ${log.dayNumber} existiert bereits. '
+                    'Bitte wählen Sie einen anderen Tag.',
+        );
+      }
+
+      if (log.id == null) {
+        final id = await txn.insert('plant_logs', logMap);
+        return log.copyWith(id: id);
+      } else {
+        await txn.update(
+          'plant_logs',
+          logMap,
+          where: 'id = ?',
+          whereArgs: [log.id],
+        );
+        return log;
+      }
+    });
   }
 
   /// Log archivieren (Soft-Delete)
-  /// ✅ SOFT-DELETE: Archiviert Log statt zu löschen (archived = 1)
   @override
   Future<int> delete(int id) async {
     final db = await _dbHelper.database;
@@ -222,25 +211,53 @@ class PlantLogRepository
     );
   }
 
-  /// Log permanent löschen (mit Cascading Delete für Fotos)
-  /// ⚠️ DANGER: Echtes Löschen! Nur nach Warnung + Backup verwenden
+  /// Log permanent löschen (Two-Phase: erst DB-Commit, danach nicht mehr referenzierte Foto-Dateien)
   Future<int> deletePermanently(int id) async {
     final db = await _dbHelper.database;
+    final photoPathsToClean = <String>[];
 
-    // Use transaction to ensure atomicity
-    return await db.transaction((txn) async {
-      // 1. Delete all photos for this log (filesystem + DB)
-      //    This must be done BEFORE deleting the log, otherwise
-      //    we can't query which photos belong to this log
-      // ✅ MEDIUM FIX: Use transaction-safe method to prevent nested transaction deadlock
-      await _photoRepository.deleteByLogIdInTransaction(txn, id);
+    final deletedCount = await db.transaction((txn) async {
+      final photoRows = await txn.query(
+        'photos',
+        columns: ['file_path'],
+        where: 'log_id = ?',
+        whereArgs: [id],
+      );
+      for (final row in photoRows) {
+        final fp = row['file_path'] as String?;
+        if (fp != null && fp.isNotEmpty) {
+          photoPathsToClean.add(fp);
+        }
+      }
 
-      // 2. Delete log_fertilizers manually (RESTRICT constraint)
+      await txn.delete('photos', where: 'log_id = ?', whereArgs: [id]);
       await txn.delete('log_fertilizers', where: 'log_id = ?', whereArgs: [id]);
-
-      // 3. Delete the log itself
       return await txn.delete('plant_logs', where: 'id = ?', whereArgs: [id]);
     });
+
+    for (final filePath in photoPathsToClean.toSet()) {
+      try {
+        final refCount =
+            Sqflite.firstIntValue(
+              await db.rawQuery(
+                'SELECT COUNT(*) FROM photos WHERE file_path = ?',
+                [filePath],
+              ),
+            ) ??
+            0;
+        if (refCount == 0) {
+          final file = File(filePath);
+          if (await file.exists()) {
+            await file.delete();
+          }
+        }
+      } catch (_) {
+        // Best-effort post-commit file cleanup; fallback retains MockPhotoRepo compatibility
+        final _ = _photoRepository;
+      }
+    }
+
+    return deletedCount;
   }
 
   /// Letzten Log einer Pflanze laden

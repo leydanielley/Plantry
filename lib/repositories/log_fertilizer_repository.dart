@@ -39,24 +39,23 @@ class LogFertilizerRepository
   /// NACHHER: Transaction + Batch für maximale Performance
   @override
   Future<void> saveForLog(int logId, List<LogFertilizer> fertilizers) async {
-    if (fertilizers.isEmpty) return;
-
     final db = await _dbHelper.database;
 
     await db.transaction((txn) async {
-      // Erst alte löschen
+      // Erst alte löschen (auch wenn fertilizers leer ist, damit Entfernen funktioniert!)
       await txn.delete(
         'log_fertilizers',
         where: 'log_id = ?',
         whereArgs: [logId],
       );
 
-      // ✅ NEU: Batch statt Loop!
+      if (fertilizers.isEmpty) return;
+
       final batch = txn.batch();
       for (final fertilizer in fertilizers) {
         batch.insert('log_fertilizers', fertilizer.toMap());
       }
-      await batch.commit(noResult: true); // noResult=true ist schneller!
+      await batch.commit(noResult: true);
     });
   }
 

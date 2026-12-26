@@ -49,6 +49,14 @@ class PlantProvider with ChangeNotifier {
   /// ✅ CRITICAL FIX: Lock to prevent concurrent state modifications
   final _saveLock = Lock();
 
+  int _plantsLoadGen = 0;
+  int _plantLoadGen = 0;
+  int _plantsByRoomLoadGen = 0;
+  int _plantsByGrowLoadGen = 0;
+  int? _currentRoomFilterId;
+  int? _currentGrowFilterId;
+  String? _lastError;
+
   /// List of all plants
   AsyncValue<List<Plant>> _plants = const Loading();
 
@@ -70,6 +78,7 @@ class PlantProvider with ChangeNotifier {
   AsyncValue<Plant> get currentPlant => _currentPlant;
   AsyncValue<List<Plant>> get plantsByRoom => _plantsByRoom;
   AsyncValue<List<Plant>> get plantsByGrow => _plantsByGrow;
+  String? get lastError => _lastError;
 
   // ═══════════════════════════════════════════
   // ACTIONS
@@ -83,14 +92,22 @@ class PlantProvider with ChangeNotifier {
       'limit=$limit, offset=$offset',
     );
 
+    final gen = ++_plantsLoadGen;
     _plants = const Loading();
     _safeNotifyListeners();
 
     try {
       final plantList = await _repository.findAll(limit: limit, offset: offset);
+      if (gen != _plantsLoadGen) {
+        return;
+      }
       _plants = Success(plantList);
       AppLogger.info('PlantProvider', 'Loaded ${plantList.length} plants');
     } catch (e, stack) {
+      if (gen != _plantsLoadGen) {
+        return;
+      }
+      _lastError = e.toString();
       _plants = Error('Failed to load plants', e, stack);
       AppLogger.error('PlantProvider', 'Failed to load plants', e, stack);
     }
@@ -102,11 +119,15 @@ class PlantProvider with ChangeNotifier {
   Future<void> loadPlant(int id) async {
     AppLogger.debug('PlantProvider', 'Loading plant', id);
 
+    final gen = ++_plantLoadGen;
     _currentPlant = const Loading();
     _safeNotifyListeners();
 
     try {
       final plant = await _repository.findById(id);
+      if (gen != _plantLoadGen) {
+        return;
+      }
       if (plant == null) {
         _currentPlant = Error('Plant not found with ID: $id');
       } else {
@@ -114,6 +135,10 @@ class PlantProvider with ChangeNotifier {
         AppLogger.info('PlantProvider', 'Loaded plant', plant.name);
       }
     } catch (e, stack) {
+      if (gen != _plantLoadGen) {
+        return;
+      }
+      _lastError = e.toString();
       _currentPlant = Error('Failed to load plant', e, stack);
       AppLogger.error('PlantProvider', 'Failed to load plant', e, stack);
     }
@@ -125,17 +150,26 @@ class PlantProvider with ChangeNotifier {
   Future<void> loadPlantsByRoom(int roomId) async {
     AppLogger.debug('PlantProvider', 'Loading plants by room', roomId);
 
+    final gen = ++_plantsByRoomLoadGen;
+    _currentRoomFilterId = roomId;
     _plantsByRoom = const Loading();
     _safeNotifyListeners();
 
     try {
       final plantList = await _repository.findByRoom(roomId);
+      if (gen != _plantsByRoomLoadGen) {
+        return;
+      }
       _plantsByRoom = Success(plantList);
       AppLogger.info(
         'PlantProvider',
         'Loaded ${plantList.length} plants for room',
       );
     } catch (e, stack) {
+      if (gen != _plantsByRoomLoadGen) {
+        return;
+      }
+      _lastError = e.toString();
       _plantsByRoom = Error('Failed to load plants by room', e, stack);
       AppLogger.error(
         'PlantProvider',
@@ -153,17 +187,26 @@ class PlantProvider with ChangeNotifier {
   Future<void> loadPlantsByGrow(int growId) async {
     AppLogger.debug('PlantProvider', 'Loading plants by grow', growId);
 
+    final gen = ++_plantsByGrowLoadGen;
+    _currentGrowFilterId = growId;
     _plantsByGrow = const Loading();
     _safeNotifyListeners();
 
     try {
       final plantList = await _repository.findByGrow(growId);
+      if (gen != _plantsByGrowLoadGen) {
+        return;
+      }
       _plantsByGrow = Success(plantList);
       AppLogger.info(
         'PlantProvider',
         'Loaded ${plantList.length} plants for grow',
       );
     } catch (e, stack) {
+      if (gen != _plantsByGrowLoadGen) {
+        return;
+      }
+      _lastError = e.toString();
       _plantsByGrow = Error('Failed to load plants by grow', e, stack);
       AppLogger.error(
         'PlantProvider',
@@ -176,14 +219,27 @@ class PlantProvider with ChangeNotifier {
     _safeNotifyListeners();
   }
 
+  Future<void> _refreshSecondaryLists() async {
+    if (_currentRoomFilterId != null) {
+      await loadPlantsByRoom(_currentRoomFilterId!);
+    }
+    if (_currentGrowFilterId != null) {
+      await loadPlantsByGrow(_currentGrowFilterId!);
+    }
+  }
+
   /// Save a plant (create or update)
   /// ✅ CRITICAL FIX: Wrapped in Lock to prevent concurrent save race conditions
-  Future<bool> savePlant(Plant plant) async {
+  Future<bool> savePlant(Plant plant, {bool allowLogDeletion = false}) async {
     AppLogger.debug('PlantProvider', 'Saving plant', plant.name);
 
     return await _saveLock.synchronized(() async {
+      _lastError = null;
       try {
-        final savedPlant = await _repository.save(plant);
+        final savedPlant = await _repository.save(
+          plant,
+          allowLogDeletion: allowLogDeletion,
+        );
 
         // Update current plant if it's the same one
         if (_currentPlant case Success(:final data)) {
@@ -192,12 +248,14 @@ class PlantProvider with ChangeNotifier {
           }
         }
 
-        // Reload plants list to reflect changes
+        // Reload plants list and active filtered caches to reflect changes
         await loadPlants();
+        await _refreshSecondaryLists();
 
         AppLogger.info('PlantProvider', '✅ Plant saved', savedPlant.name);
         return true;
       } catch (e, stack) {
+        _lastError = e.toString();
         AppLogger.error('PlantProvider', 'Failed to save plant', e, stack);
         return false;
       }
@@ -210,6 +268,7 @@ class PlantProvider with ChangeNotifier {
     AppLogger.debug('PlantProvider', 'Deleting plant', id);
 
     return await _saveLock.synchronized(() async {
+      _lastError = null;
       try {
         await _repository.delete(id);
 
@@ -220,12 +279,14 @@ class PlantProvider with ChangeNotifier {
           }
         }
 
-        // Reload plants list
+        // Reload plants list and active filtered caches
         await loadPlants();
+        await _refreshSecondaryLists();
 
         AppLogger.info('PlantProvider', '✅ Plant deleted', id);
         return true;
       } catch (e, stack) {
+        _lastError = e.toString();
         AppLogger.error('PlantProvider', 'Failed to delete plant', e, stack);
         return false;
       }
@@ -238,15 +299,25 @@ class PlantProvider with ChangeNotifier {
     AppLogger.debug('PlantProvider', 'Archiving plant', id);
 
     return await _saveLock.synchronized(() async {
+      _lastError = null;
       try {
         await _repository.archive(id);
 
+        // Clear current plant if it was archived
+        if (_currentPlant case Success(:final data)) {
+          if (data.id == id) {
+            _currentPlant = const Loading();
+          }
+        }
+
         // Reload to reflect changes
         await loadPlants();
+        await _refreshSecondaryLists();
 
         AppLogger.info('PlantProvider', '✅ Plant archived', id);
         return true;
       } catch (e, stack) {
+        _lastError = e.toString();
         AppLogger.error('PlantProvider', 'Failed to archive plant', e, stack);
         return false;
       }
@@ -257,6 +328,7 @@ class PlantProvider with ChangeNotifier {
   Future<void> refresh() async {
     AppLogger.debug('PlantProvider', 'Refreshing all plant data');
     await loadPlants();
+    await _refreshSecondaryLists();
   }
 
   /// Clear current plant selection

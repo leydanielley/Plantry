@@ -13,6 +13,7 @@ abstract class ILogService {
     required PlantLog log,
     required Map<int, double> fertilizers,
     required List<String> photoPaths,
+    List<int> photoIdsToDelete = const [],
     PlantPhase? newPhase,
   });
 
@@ -51,4 +52,7 @@ abstract class ILogService {
 
   /// Mehrere Logs löschen (Batch)
   Future<void> deleteLogs(List<int> logIds);
+
+  /// Verwaiste Staging-Fotos aus abgebrochenen Schreibvorgängen bereinigen
+  Future<void> cleanStalePhotoStaging();
 }

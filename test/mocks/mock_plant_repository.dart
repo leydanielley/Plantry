@@ -49,7 +49,7 @@ class MockPlantRepository implements IPlantRepository {
   }
 
   @override
-  Future<Plant> save(Plant plant) async {
+  Future<Plant> save(Plant plant, {bool allowLogDeletion = false}) async {
     if (plant.id == null) {
       final id = _nextId++;
       final saved = plant.copyWith(id: id);

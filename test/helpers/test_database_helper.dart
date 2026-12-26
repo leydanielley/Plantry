@@ -2,12 +2,12 @@
 // GROWLOG - Test Database Helper
 // =============================================
 
+import 'package:growlog_app/database/database_helper.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 /// Helper class for setting up test databases
 class TestDatabaseHelper {
-  static const int currentVersion =
-      14; // Should match DatabaseHelper version (v14)
+  static const int currentVersion = DatabaseHelper.currentDbVersion;
 
   /// Initialize sqflite_ffi for tests
   static void initFfi() {
@@ -246,14 +246,21 @@ class TestDatabaseHelper {
       )
     ''');
 
-    // Log templates table
+    // Log templates table (aligned with production v45)
     await db.execute('''
       CREATE TABLE log_templates (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        profile_name TEXT NOT NULL,
-        template_name TEXT NOT NULL,
-        day_number INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        description TEXT,
         action_type TEXT NOT NULL,
+        water_amount REAL,
+        ph_in REAL,
+        ec_in REAL,
+        temperature REAL,
+        humidity REAL,
+        runoff INTEGER DEFAULT 0,
+        cleanse INTEGER DEFAULT 0,
+        note TEXT,
         created_at TEXT DEFAULT (datetime('now'))
       )
     ''');
@@ -265,8 +272,9 @@ class TestDatabaseHelper {
         template_id INTEGER NOT NULL,
         fertilizer_id INTEGER NOT NULL,
         amount REAL NOT NULL,
+        unit TEXT DEFAULT 'ml',
         FOREIGN KEY (template_id) REFERENCES log_templates (id) ON DELETE CASCADE,
-        FOREIGN KEY (fertilizer_id) REFERENCES fertilizers (id) ON DELETE CASCADE
+        FOREIGN KEY (fertilizer_id) REFERENCES fertilizers (id) ON DELETE RESTRICT
       )
     ''');
 
@@ -302,27 +310,14 @@ class TestDatabaseHelper {
       )
     ''');
 
-    // App settings table
+    // App settings table (aligned with production key/value schema)
     await db.execute('''
       CREATE TABLE app_settings (
-        id INTEGER PRIMARY KEY CHECK (id = 1),
-        language TEXT DEFAULT 'de',
-        theme_mode TEXT DEFAULT 'system',
-        volume_unit TEXT DEFAULT 'liters',
-        expert_mode INTEGER DEFAULT 0,
-        created_at TEXT DEFAULT (datetime('now')),
+        key TEXT PRIMARY KEY,
+        value TEXT,
         updated_at TEXT DEFAULT (datetime('now'))
       )
     ''');
-
-    // Insert default settings
-    await db.insert('app_settings', {
-      'id': 1,
-      'language': 'de',
-      'theme_mode': 'system',
-      'volume_unit': 'liters',
-      'expert_mode': 0,
-    });
 
     // RDWC Systems table
     await db.execute('''
@@ -358,60 +353,85 @@ class TestDatabaseHelper {
       )
     ''');
 
-    // RDWC Logs table (v14: Added archived, ON DELETE RESTRICT)
+    // RDWC Logs table (aligned with production v45)
     await db.execute('''
       CREATE TABLE rdwc_logs (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         system_id INTEGER NOT NULL,
-        log_date TEXT NOT NULL,
+        log_date TEXT NOT NULL DEFAULT (datetime('now')),
         log_type TEXT NOT NULL,
+        level_before REAL,
         water_added REAL,
+        level_after REAL,
         water_consumed REAL,
         ph_before REAL,
         ph_after REAL,
         ec_before REAL,
         ec_after REAL,
-        notes TEXT,
-        archived INTEGER DEFAULT 0,
+        note TEXT,
+        logged_by TEXT,
+        log_status TEXT NOT NULL DEFAULT 'complete',
+        archived INTEGER NOT NULL DEFAULT 0,
         created_at TEXT DEFAULT (datetime('now')),
         FOREIGN KEY (system_id) REFERENCES rdwc_systems (id) ON DELETE RESTRICT
       )
     ''');
 
-    // RDWC Log Fertilizers junction table (v14: ON DELETE RESTRICT)
+    // RDWC Log Fertilizers junction table (aligned with production v45)
     await db.execute('''
       CREATE TABLE rdwc_log_fertilizers (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         rdwc_log_id INTEGER NOT NULL,
         fertilizer_id INTEGER NOT NULL,
         amount REAL NOT NULL,
-        FOREIGN KEY (rdwc_log_id) REFERENCES rdwc_logs (id) ON DELETE RESTRICT,
+        amount_type TEXT NOT NULL DEFAULT 'TOTAL',
+        created_at TEXT DEFAULT (datetime('now')),
+        FOREIGN KEY (rdwc_log_id) REFERENCES rdwc_logs (id) ON DELETE CASCADE,
         FOREIGN KEY (fertilizer_id) REFERENCES fertilizers (id) ON DELETE RESTRICT
       )
     ''');
 
-    // RDWC Recipes table
+    // RDWC Recipes table (aligned with production v45)
     await db.execute('''
       CREATE TABLE rdwc_recipes (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         name TEXT NOT NULL,
         description TEXT,
-        system_id INTEGER,
-        for_volume REAL NOT NULL,
         target_ec REAL,
-        created_at TEXT DEFAULT (datetime('now')),
-        FOREIGN KEY (system_id) REFERENCES rdwc_systems (id) ON DELETE SET NULL
+        target_ph REAL,
+        phase TEXT,
+        created_at TEXT DEFAULT (datetime('now'))
       )
     ''');
 
-    // RDWC Recipe Fertilizers junction table
+    // RDWC Recipe Fertilizers junction table (aligned with production v45)
     await db.execute('''
       CREATE TABLE rdwc_recipe_fertilizers (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         recipe_id INTEGER NOT NULL,
         fertilizer_id INTEGER NOT NULL,
-        amount REAL NOT NULL,
+        ml_per_liter REAL NOT NULL,
         FOREIGN KEY (recipe_id) REFERENCES rdwc_recipes (id) ON DELETE CASCADE,
+        FOREIGN KEY (fertilizer_id) REFERENCES fertilizers (id) ON DELETE RESTRICT
+      )
+    ''');
+
+    // Fertilizer Sets & Items tables (v40+)
+    await db.execute('''
+      CREATE TABLE fertilizer_sets (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        created_at TEXT DEFAULT (datetime('now'))
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE fertilizer_set_items (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        set_id INTEGER NOT NULL,
+        fertilizer_id INTEGER NOT NULL,
+        amount REAL NOT NULL,
+        FOREIGN KEY (set_id) REFERENCES fertilizer_sets (id) ON DELETE CASCADE,
         FOREIGN KEY (fertilizer_id) REFERENCES fertilizers (id) ON DELETE CASCADE
       )
     ''');

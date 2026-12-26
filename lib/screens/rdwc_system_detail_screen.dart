@@ -89,11 +89,12 @@ class _RdwcSystemDetailScreenState extends State<RdwcSystemDetailScreen> {
 
   @override
   Widget build(BuildContext context) {
-    if (_isLoading)
+    if (_isLoading) {
       return const Scaffold(
         backgroundColor: DT.canvas,
         body: Center(child: CircularProgressIndicator(color: DT.accent)),
       );
+    }
 
     return PlantryScaffold(
       title: _system.name,

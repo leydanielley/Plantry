@@ -675,24 +675,139 @@ final Migration migrationV14 = Migration(
       '📝 Step 7/9: Rebuilding hardware (CASCADE → RESTRICT)',
     );
 
-    await db.execute('''
-      CREATE TABLE hardware_new (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        room_id INTEGER NOT NULL,
-        name TEXT NOT NULL,
-        type TEXT NOT NULL,
-        brand TEXT,
-        model TEXT,
-        wattage REAL,
-        purchase_date TEXT,
-        active INTEGER DEFAULT 1,
-        notes TEXT,
-        created_at TEXT DEFAULT (datetime('now')),
-        FOREIGN KEY (room_id) REFERENCES rooms(id) ON DELETE RESTRICT
-      )
-    ''');
+    await db.execute('DROP TABLE IF EXISTS hardware_new');
+    final hwCols = await db.rawQuery('PRAGMA table_info(hardware)');
+    final hwColNames = hwCols.map((c) => c['name'] as String).toSet();
 
-    await db.execute('INSERT INTO hardware_new SELECT * FROM hardware');
+    if (hwColNames.contains('quantity')) {
+      await db.execute('''
+        CREATE TABLE hardware_new (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          room_id INTEGER NOT NULL,
+          name TEXT NOT NULL,
+          type TEXT NOT NULL,
+          brand TEXT,
+          model TEXT,
+          wattage INTEGER,
+          quantity INTEGER DEFAULT 1,
+          airflow INTEGER,
+          spectrum TEXT,
+          color_temperature TEXT,
+          dimmable INTEGER,
+          flange_size TEXT,
+          controllable INTEGER,
+          oscillating INTEGER,
+          diameter INTEGER,
+          cooling_power INTEGER,
+          heating_power INTEGER,
+          coverage REAL,
+          has_thermostat INTEGER,
+          humidification_rate INTEGER,
+          pump_rate INTEGER,
+          is_digital INTEGER,
+          program_count INTEGER,
+          dripper_count INTEGER,
+          capacity INTEGER,
+          material TEXT,
+          has_chiller INTEGER,
+          has_air_pump INTEGER,
+          filter_diameter TEXT,
+          filter_length INTEGER,
+          controller_type TEXT,
+          output_count INTEGER,
+          controller_functions TEXT,
+          specifications TEXT,
+          purchase_date TEXT,
+          purchase_price REAL,
+          notes TEXT,
+          active INTEGER DEFAULT 1,
+          created_at TEXT DEFAULT (datetime('now')),
+          FOREIGN KEY (room_id) REFERENCES rooms(id) ON DELETE RESTRICT
+        )
+      ''');
+
+      const allHwCols = [
+        'id',
+        'room_id',
+        'name',
+        'type',
+        'brand',
+        'model',
+        'wattage',
+        'quantity',
+        'airflow',
+        'spectrum',
+        'color_temperature',
+        'dimmable',
+        'flange_size',
+        'controllable',
+        'oscillating',
+        'diameter',
+        'cooling_power',
+        'heating_power',
+        'coverage',
+        'has_thermostat',
+        'humidification_rate',
+        'pump_rate',
+        'is_digital',
+        'program_count',
+        'dripper_count',
+        'capacity',
+        'material',
+        'has_chiller',
+        'has_air_pump',
+        'filter_diameter',
+        'filter_length',
+        'controller_type',
+        'output_count',
+        'controller_functions',
+        'specifications',
+        'purchase_date',
+        'purchase_price',
+        'notes',
+        'active',
+        'created_at',
+      ];
+      final sharedCols = allHwCols.where(hwColNames.contains).join(', ');
+      await db.execute(
+        'INSERT INTO hardware_new ($sharedCols) SELECT $sharedCols FROM hardware',
+      );
+    } else {
+      await db.execute('''
+        CREATE TABLE hardware_new (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          room_id INTEGER NOT NULL,
+          name TEXT NOT NULL,
+          type TEXT NOT NULL,
+          brand TEXT,
+          model TEXT,
+          wattage REAL,
+          purchase_date TEXT,
+          active INTEGER DEFAULT 1,
+          notes TEXT,
+          created_at TEXT DEFAULT (datetime('now')),
+          FOREIGN KEY (room_id) REFERENCES rooms(id) ON DELETE RESTRICT
+        )
+      ''');
+
+      const basicHwCols = [
+        'id',
+        'room_id',
+        'name',
+        'type',
+        'brand',
+        'model',
+        'wattage',
+        'purchase_date',
+        'active',
+        'notes',
+        'created_at',
+      ];
+      final sharedCols = basicHwCols.where(hwColNames.contains).join(', ');
+      await db.execute(
+        'INSERT INTO hardware_new ($sharedCols) SELECT $sharedCols FROM hardware',
+      );
+    }
     await db.execute('DROP TABLE hardware');
     await db.execute('ALTER TABLE hardware_new RENAME TO hardware');
 

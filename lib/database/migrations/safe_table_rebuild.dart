@@ -178,17 +178,44 @@ class SafeTableRebuild {
       }
 
       // ===========================================
-      // STEP 5: Atomic swap (DROP + RENAME)
+      // STEP 5: Atomic swap (DROP + RENAME) with Child-Table Cascade Guard
       // ===========================================
       AppLogger.info(
         'SafeTableRebuild',
         '  Step 5/6: Atomic table swap (DROP + RENAME)',
       );
 
+      // Snapshot row counts of all child tables that hold a FOREIGN KEY to
+      // `tableName`. If `PRAGMA foreign_keys = ON` was active inside the
+      // caller's transaction, `DROP TABLE` would cascade-delete `ON DELETE CASCADE`
+      // child rows silently unless we verify them here and abort!
+      final childRowCountsBefore = await _snapshotReferencingChildCounts(
+        txn,
+        tableName,
+        tempTableName,
+      );
+
       // ✅ CRITICAL: These two operations MUST be in same transaction
       // If app crashes between them, transaction rollback will restore old table
       await txn.execute('DROP TABLE $tableName');
       await txn.execute('ALTER TABLE $tempTableName RENAME TO $tableName');
+
+      if (childRowCountsBefore.isNotEmpty) {
+        for (final entry in childRowCountsBefore.entries) {
+          final childCountRes = await txn.rawQuery(
+            'SELECT COUNT(*) as count FROM ${entry.key}',
+          );
+          final childAfter = (childCountRes.first['count'] as int?) ?? 0;
+          if (childAfter < entry.value) {
+            throw Exception(
+              'SafeTableRebuild: child table ${entry.key} lost rows during '
+              'rebuild of $tableName (${entry.value} -> $childAfter). '
+              'Ensure PRAGMA foreign_keys is OFF during table rebuilds! '
+              'Rolling back transaction.',
+            );
+          }
+        }
+      }
 
       AppLogger.info('SafeTableRebuild', '  ✅ Atomic swap complete');
 
@@ -310,5 +337,30 @@ class SafeTableRebuild {
       AppLogger.error('SafeTableRebuild', 'Failed to check foreign keys', e);
       return false;
     }
+  }
+
+  /// Snapshot row counts of all existing tables referencing [parentTable]
+  static Future<Map<String, int>> _snapshotReferencingChildCounts(
+    DatabaseExecutor txn,
+    String parentTable,
+    String tempTableName,
+  ) async {
+    final counts = <String, int>{};
+    final tables = await txn.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'",
+    );
+    for (final row in tables) {
+      final tbl = row['name'] as String?;
+      if (tbl == null || tbl == parentTable || tbl == tempTableName) {
+        continue;
+      }
+      final fks = await txn.rawQuery('PRAGMA foreign_key_list($tbl)');
+      final referencesParent = fks.any((fk) => fk['table'] == parentTable);
+      if (referencesParent) {
+        final c = await txn.rawQuery('SELECT COUNT(*) as count FROM $tbl');
+        counts[tbl] = (c.first['count'] as int?) ?? 0;
+      }
+    }
+    return counts;
   }
 }

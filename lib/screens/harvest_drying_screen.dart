@@ -150,8 +150,9 @@ class _HarvestDryingScreenState extends State<HarvestDryingScreen> {
                             _harvest!.dryingStartDate ?? _harvest!.harvestDate,
                         lastDate: DateTime.now(),
                       );
-                      if (picked != null)
+                      if (picked != null) {
                         setDialogState(() => selectedDate = picked);
+                      }
                     },
                     child: InputDecorator(
                       decoration: InputDecoration(

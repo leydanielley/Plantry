@@ -12,10 +12,20 @@ import 'package:growlog_app/database/migrations/migration_manager.dart';
 import 'package:growlog_app/database/database_recovery.dart';
 
 class DatabaseHelper {
+  /// Single source of truth for the production SQLite schema version.
+  static const int currentDbVersion = 45;
+
   static final DatabaseHelper instance = DatabaseHelper._init();
   static Database? _database;
   static final _lock =
       Lock(); // Mutex prevents race condition on concurrent initialization
+
+  /// Global maintenance mutex serializing full-DB operations (backup import,
+  /// database rebuild, full data reset) that temporarily toggle PRAGMA foreign_keys.
+  static final Lock maintenanceLock = Lock();
+
+  /// True while database initialization or migration is actively running.
+  static bool get isInitializing => _lock.locked;
 
   DatabaseHelper._init();
 
@@ -67,11 +77,12 @@ class DatabaseHelper {
     try {
       return await openDatabase(
         path,
-        version: 43, // v43: Recipes: Add phase column to rdwc_recipes
+        version: currentDbVersion,
         onCreate: _createDB,
         onUpgrade: _upgradeDB,
         onDowngrade: _onDowngradeError,
         onConfigure: _onConfigure,
+        onOpen: _onOpen,
       );
     } catch (e) {
       AppLogger.error(
@@ -93,11 +104,12 @@ class DatabaseHelper {
         // Try opening again
         return await openDatabase(
           path,
-          version: 44,
+          version: currentDbVersion,
           onCreate: _createDB,
           onUpgrade: _upgradeDB,
           onDowngrade: _onDowngradeError,
           onConfigure: _onConfigure,
+          onOpen: _onOpen,
         );
       } else if (recoveryResult.wasRecreated) {
         // ⚠️ CRITICAL: Database was deleted and recreated (DATA LOSS!)
@@ -140,11 +152,12 @@ class DatabaseHelper {
         );
         return await openDatabase(
           path,
-          version: 44,
+          version: currentDbVersion,
           onCreate: _createDB,
           onUpgrade: _upgradeDB,
           onDowngrade: _onDowngradeError,
           onConfigure: _onConfigure,
+          onOpen: _onOpen,
         );
       } else {
         // Recovery failed completely - cannot open database
@@ -161,8 +174,26 @@ class DatabaseHelper {
     }
   }
 
+  /// Runs BEFORE sqflite opens its onCreate/onUpgrade transaction.
+  /// Per SQLite's official 12-step schema-change specification, foreign_keys
+  /// MUST remain OFF during table-rebuild migrations so DROP TABLE does not
+  /// trigger ON DELETE CASCADE child data loss (verified after migration via
+  /// PRAGMA foreign_key_check, then enabled in [_onOpen]).
   Future<void> _onConfigure(Database db) async {
+    await db.rawQuery('PRAGMA busy_timeout = 5000');
+    await db.execute('PRAGMA foreign_keys = OFF');
+  }
+
+  /// Runs AFTER onCreate/onUpgrade commits and BEFORE openDatabase returns.
+  Future<void> _onOpen(Database db) async {
     await db.execute('PRAGMA foreign_keys = ON');
+    try {
+      if (db.path != inMemoryDatabasePath && !db.path.contains(':memory:')) {
+        await db.rawQuery('PRAGMA journal_mode = WAL');
+      }
+    } catch (e) {
+      AppLogger.warning('DatabaseHelper', 'Could not enable WAL mode', e);
+    }
   }
 
   /// Prevent data loss from app downgrades.
@@ -433,6 +464,9 @@ class DatabaseHelper {
     ''');
     await db.execute(
       'CREATE INDEX IF NOT EXISTS idx_rooms_rdwc_system ON rooms(rdwc_system_id)',
+    );
+    await db.execute(
+      'CREATE UNIQUE INDEX IF NOT EXISTS idx_rooms_name_unique ON rooms(name) WHERE archived = 0',
     );
 
     // Grows Table
@@ -934,6 +968,12 @@ class DatabaseHelper {
         FOREIGN KEY (fertilizer_id) REFERENCES fertilizers(id) ON DELETE CASCADE
       )
     ''');
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_fertilizer_set_items_set ON fertilizer_set_items(set_id)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_fertilizer_set_items_fertilizer ON fertilizer_set_items(fertilizer_id)',
+    );
 
     AppLogger.info(
       'DatabaseHelper',

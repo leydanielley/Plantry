@@ -81,39 +81,39 @@ class NotificationConfig {
   /// Realistic plant counts in this app stay well below this limit.
   static const int _maxSafePlantId = 200000000;
 
+  static void _validatePlantId(int plantId) {
+    if (plantId < 0 || plantId >= _maxSafePlantId) {
+      throw RangeError.range(
+        plantId,
+        0,
+        _maxSafePlantId - 1,
+        'plantId',
+        'Out of safe Android 32-bit notification-ID range',
+      );
+    }
+  }
+
   /// Calculate watering notification ID for a plant
   static int getWateringNotificationId(int plantId) {
-    assert(
-      plantId >= 0 && plantId < _maxSafePlantId,
-      'plantId $plantId out of safe notification-ID range (0..$_maxSafePlantId)',
-    );
+    _validatePlantId(plantId);
     return plantId * wateringIdMultiplier + wateringIdOffset;
   }
 
   /// Calculate fertilizing notification ID for a plant
   static int getFertilizingNotificationId(int plantId) {
-    assert(
-      plantId >= 0 && plantId < _maxSafePlantId,
-      'plantId $plantId out of safe notification-ID range (0..$_maxSafePlantId)',
-    );
+    _validatePlantId(plantId);
     return plantId * wateringIdMultiplier + fertilizingIdOffset;
   }
 
   /// Calculate photo notification ID for a plant
   static int getPhotoNotificationId(int plantId) {
-    assert(
-      plantId >= 0 && plantId < _maxSafePlantId,
-      'plantId $plantId out of safe notification-ID range (0..$_maxSafePlantId)',
-    );
+    _validatePlantId(plantId);
     return plantId * wateringIdMultiplier + photoIdOffset;
   }
 
   /// Calculate harvest notification ID for a plant
   static int getHarvestNotificationId(int plantId) {
-    assert(
-      plantId >= 0 && plantId < _maxSafePlantId,
-      'plantId $plantId out of safe notification-ID range (0..$_maxSafePlantId)',
-    );
+    _validatePlantId(plantId);
     return plantId * wateringIdMultiplier + harvestIdOffset;
   }
 }

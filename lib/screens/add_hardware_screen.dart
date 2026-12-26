@@ -50,56 +50,59 @@ class _AddHardwareScreenState extends State<AddHardwareScreen> {
           ? const Center(child: CircularProgressIndicator(color: DT.accent))
           : Form(
               key: _formKey,
-              child: ListView(
+              child: SingleChildScrollView(
                 padding: const EdgeInsets.all(16),
-                children: [
-                  _section('Typ'),
-                  _typeSelector(),
-                  const SizedBox(height: 24),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _section('Typ'),
+                    _typeSelector(),
+                    const SizedBox(height: 24),
 
-                  _section('Basis Info'),
-                  PlantryFormField(
-                    controller: _brandController,
-                    label: 'Marke',
-                    hint: 'z.B. AC Infinity',
-                  ),
-                  const SizedBox(height: 16),
-                  PlantryFormField(
-                    controller: _modelController,
-                    label: 'Modell',
-                    hint: 'z.B. T6',
-                  ),
-                  const SizedBox(height: 24),
+                    _section('Basis Info'),
+                    PlantryFormField(
+                      controller: _brandController,
+                      label: 'Marke',
+                      hint: 'z.B. AC Infinity',
+                    ),
+                    const SizedBox(height: 16),
+                    PlantryFormField(
+                      controller: _modelController,
+                      label: 'Modell',
+                      hint: 'z.B. T6',
+                    ),
+                    const SizedBox(height: 24),
 
-                  _section('Technische Daten'),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: PlantryFormField(
-                          controller: _wattageController,
-                          label: 'Leistung (Watt)',
-                          keyboardType: TextInputType.number,
+                    _section('Technische Daten'),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: PlantryFormField(
+                            controller: _wattageController,
+                            label: 'Leistung (Watt)',
+                            keyboardType: TextInputType.number,
+                          ),
                         ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: PlantryFormField(
-                          controller: _quantityController,
-                          label: 'Anzahl',
-                          keyboardType: TextInputType.number,
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: PlantryFormField(
+                            controller: _quantityController,
+                            label: 'Anzahl',
+                            keyboardType: TextInputType.number,
+                          ),
                         ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 32),
+                      ],
+                    ),
+                    const SizedBox(height: 32),
 
-                  PlantryButton(
-                    label: 'Hinzufügen',
-                    onPressed: _save,
-                    fullWidth: true,
-                  ),
-                  const SizedBox(height: 40),
-                ],
+                    PlantryButton(
+                      label: 'Hinzufügen',
+                      onPressed: _save,
+                      fullWidth: true,
+                    ),
+                    const SizedBox(height: 40),
+                  ],
+                ),
               ),
             ),
     );

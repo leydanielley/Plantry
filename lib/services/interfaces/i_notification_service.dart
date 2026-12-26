@@ -57,4 +57,7 @@ abstract class INotificationService {
 
   /// Show immediate notification (for testing)
   Future<void> showTestNotification();
+
+  /// Apply or clear an IANA timezone override for scheduled notifications
+  void applyTimezoneOverride(String? ianaTimezone);
 }

@@ -92,19 +92,33 @@ class AutoRecoveryHelper {
     }
   }
 
-  /// Find the most recent pre-migration backup
-  /// Searches multiple locations for maximum recovery chances
+  /// Find the most recent pre-migration or emergency backup
+  /// Searches all active backup directories for maximum recovery chances
   static Future<String?> findLatestBackup() async {
     try {
       final List<File> allBackupFiles = [];
 
       final documentsDir = await getApplicationDocumentsDirectory();
 
-      // Location 1: Regular backups directory
+      // Location 0: Primary BackupService output directory (documentsDir root)
+      if (await documentsDir.exists()) {
+        final rootBackups = await documentsDir
+            .list()
+            .where(
+              (entity) =>
+                  entity is File &&
+                  path.basename(entity.path).startsWith('plantry_backup_') &&
+                  entity.path.endsWith('.zip'),
+            )
+            .cast<File>()
+            .toList();
+        allBackupFiles.addAll(rootBackups);
+      }
+
+      // Location 1: Legacy plantry_backups directory
       final backupsDir = Directory(
         path.join(documentsDir.path, 'plantry_backups'),
       );
-
       if (await backupsDir.exists()) {
         final files = await backupsDir
             .list()
@@ -112,17 +126,12 @@ class AutoRecoveryHelper {
             .cast<File>()
             .toList();
         allBackupFiles.addAll(files);
-        AppLogger.info(
-          'AutoRecoveryHelper',
-          'Found ${files.length} backup(s) in plantry_backups',
-        );
       }
 
-      // Location 2: Emergency backups directory
+      // Location 2: Emergency JSON backups directory (DatabaseRecovery.exportToJSON)
       final emergencyDir = Directory(
         path.join(documentsDir.path, 'growlog_emergency_backups'),
       );
-
       if (await emergencyDir.exists()) {
         final files = await emergencyDir
             .list()
@@ -135,40 +144,38 @@ class AutoRecoveryHelper {
             .cast<File>()
             .toList();
         allBackupFiles.addAll(files);
-        AppLogger.info(
-          'AutoRecoveryHelper',
-          'Found ${files.length} emergency backup(s)',
-        );
       }
 
-      // Location 3: Download folder (user might have manual backups there)
-      try {
-        final downloadDir = Directory(
-          '/storage/emulated/0/Download/Plantry Backups',
-        );
-        if (await downloadDir.exists()) {
-          final files = await downloadDir
-              .list()
-              .where(
-                (entity) =>
-                    entity is File &&
-                    (entity.path.endsWith('.zip') ||
-                        entity.path.endsWith('.json')),
-              )
-              .cast<File>()
-              .toList();
-          allBackupFiles.addAll(files);
-          AppLogger.info(
+      // Location 3: Android app external storage mirror (BackupService / DatabaseRecovery)
+      if (Platform.isAndroid) {
+        try {
+          final externalDir = await getExternalStorageDirectory();
+          if (externalDir != null) {
+            for (final sub in ['Auto', 'Emergency']) {
+              final mirrorDir = Directory(
+                path.join(externalDir.path, 'Plantry Backups', sub),
+              );
+              if (await mirrorDir.exists()) {
+                final files = await mirrorDir
+                    .list()
+                    .where(
+                      (entity) =>
+                          entity is File &&
+                          (entity.path.endsWith('.zip') ||
+                              entity.path.endsWith('.json')),
+                    )
+                    .cast<File>()
+                    .toList();
+                allBackupFiles.addAll(files);
+              }
+            }
+          }
+        } catch (e) {
+          AppLogger.debug(
             'AutoRecoveryHelper',
-            'Found ${files.length} backup(s) in Download folder',
+            'Could not access external backup mirror: $e',
           );
         }
-      } catch (e) {
-        // Ignore permission errors for Download folder
-        AppLogger.debug(
-          'AutoRecoveryHelper',
-          'Could not access Download folder: $e',
-        );
       }
 
       if (allBackupFiles.isEmpty) {

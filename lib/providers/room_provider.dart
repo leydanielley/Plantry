@@ -49,6 +49,10 @@ class RoomProvider with ChangeNotifier {
   /// ✅ CRITICAL FIX: Lock to prevent concurrent state modifications
   final _saveLock = Lock();
 
+  int _roomsLoadGen = 0;
+  int _roomLoadGen = 0;
+  String? _lastError;
+
   /// List of all rooms
   AsyncValue<List<Room>> _rooms = const Loading();
 
@@ -61,6 +65,7 @@ class RoomProvider with ChangeNotifier {
 
   AsyncValue<List<Room>> get rooms => _rooms;
   AsyncValue<Room> get currentRoom => _currentRoom;
+  String? get lastError => _lastError;
 
   // ═══════════════════════════════════════════
   // ACTIONS
@@ -70,14 +75,22 @@ class RoomProvider with ChangeNotifier {
   Future<void> loadRooms() async {
     AppLogger.debug('RoomProvider', 'Loading rooms');
 
+    final gen = ++_roomsLoadGen;
     _rooms = const Loading();
     _safeNotifyListeners();
 
     try {
       final roomList = await _repository.findAll();
+      if (gen != _roomsLoadGen) {
+        return;
+      }
       _rooms = Success(roomList);
       AppLogger.info('RoomProvider', 'Loaded ${roomList.length} rooms');
     } catch (e, stack) {
+      if (gen != _roomsLoadGen) {
+        return;
+      }
+      _lastError = e.toString();
       _rooms = Error('Failed to load rooms', e, stack);
       AppLogger.error('RoomProvider', 'Failed to load rooms', e, stack);
     }
@@ -89,11 +102,15 @@ class RoomProvider with ChangeNotifier {
   Future<void> loadRoom(int id) async {
     AppLogger.debug('RoomProvider', 'Loading room', id);
 
+    final gen = ++_roomLoadGen;
     _currentRoom = const Loading();
     _safeNotifyListeners();
 
     try {
       final room = await _repository.findById(id);
+      if (gen != _roomLoadGen) {
+        return;
+      }
       if (room == null) {
         _currentRoom = Error('Room not found with ID: $id');
       } else {
@@ -101,6 +118,10 @@ class RoomProvider with ChangeNotifier {
         AppLogger.info('RoomProvider', 'Loaded room', room.name);
       }
     } catch (e, stack) {
+      if (gen != _roomLoadGen) {
+        return;
+      }
+      _lastError = e.toString();
       _currentRoom = Error('Failed to load room', e, stack);
       AppLogger.error('RoomProvider', 'Failed to load room', e, stack);
     }
@@ -114,6 +135,7 @@ class RoomProvider with ChangeNotifier {
     AppLogger.debug('RoomProvider', 'Saving room', room.name);
 
     return await _saveLock.synchronized(() async {
+      _lastError = null;
       try {
         final savedRoom = await _repository.save(room);
 
@@ -130,6 +152,7 @@ class RoomProvider with ChangeNotifier {
         AppLogger.info('RoomProvider', '✅ Room saved', savedRoom.name);
         return true;
       } catch (e, stack) {
+        _lastError = e.toString();
         AppLogger.error('RoomProvider', 'Failed to save room', e, stack);
         return false;
       }
@@ -142,6 +165,7 @@ class RoomProvider with ChangeNotifier {
     AppLogger.debug('RoomProvider', 'Deleting room', id);
 
     return await _saveLock.synchronized(() async {
+      _lastError = null;
       try {
         await _repository.delete(id);
 
@@ -158,6 +182,7 @@ class RoomProvider with ChangeNotifier {
         AppLogger.info('RoomProvider', '✅ Room deleted', id);
         return true;
       } catch (e, stack) {
+        _lastError = e.toString();
         AppLogger.error('RoomProvider', 'Failed to delete room', e, stack);
         return false;
       }

@@ -56,7 +56,9 @@ void main() {
     DatabaseHelper.setTestDatabase(null);
     try {
       tempDocs.deleteSync(recursive: true);
-    } catch (_) {/* best-effort */}
+    } catch (_) {
+      /* best-effort */
+    }
   });
 
   // -----------------------------------------------------------------
@@ -82,23 +84,23 @@ void main() {
   /// the FK-violation path on `plant_logs.plant_id` so the staging-rollback
   /// branch executes.
   Plant ghostPlant() => Plant(
-        id: 999999, // intentionally not inserted into plants table
-        name: 'Ghost',
-        seedType: SeedType.photo,
-        medium: Medium.erde,
-        phase: PlantPhase.veg,
-        seedDate: DateTime(2025, 1, 1),
-        vegDate: DateTime(2025, 1, 10),
-      );
+    id: 999999, // intentionally not inserted into plants table
+    name: 'Ghost',
+    seedType: SeedType.photo,
+    medium: Medium.erde,
+    phase: PlantPhase.veg,
+    seedDate: DateTime(2025, 1, 1),
+    vegDate: DateTime(2025, 1, 10),
+  );
 
   PlantLog waterLog(int plantId) => PlantLog(
-        plantId: plantId,
-        dayNumber: 15,
-        logDate: DateTime(2025, 1, 15),
-        actionType: ActionType.water,
-        phase: PlantPhase.veg,
-        waterAmount: 1.5,
-      );
+    plantId: plantId,
+    dayNumber: 15,
+    logDate: DateTime(2025, 1, 15),
+    actionType: ActionType.water,
+    phase: PlantPhase.veg,
+    waterAmount: 1.5,
+  );
 
   /// Creates a fake-source photo on disk. `_validatePhotos` only checks
   /// existence and size (≤ 50 MB) — content is irrelevant, so a minimal PNG
@@ -108,13 +110,25 @@ void main() {
     addTearDown(() {
       try {
         dir.deleteSync(recursive: true);
-      } catch (_) {/* best-effort */}
+      } catch (_) {
+        /* best-effort */
+      }
     });
     final f = File(p.join(dir.path, name));
     // 8-byte PNG magic + a few bytes — passes _validatePhotos trivially.
     f.writeAsBytesSync(<int>[
-      0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
-      0x00, 0x00, 0x00, 0x0D,
+      0x89,
+      0x50,
+      0x4E,
+      0x47,
+      0x0D,
+      0x0A,
+      0x1A,
+      0x0A,
+      0x00,
+      0x00,
+      0x00,
+      0x0D,
     ]);
     return f;
   }
@@ -123,8 +137,8 @@ void main() {
       Directory(p.join(tempDocs.path, LogService.photosSubdir));
 
   Directory stagingRoot() => Directory(
-        p.join(tempDocs.path, LogService.photosSubdir, LogService.stagingSubdir),
-      );
+    p.join(tempDocs.path, LogService.photosSubdir, LogService.stagingSubdir),
+  );
 
   /// Final-photo files = entries directly under `<docs>/photos/` that are
   /// *not* the `.staging` directory.
@@ -142,58 +156,58 @@ void main() {
   // -----------------------------------------------------------------
 
   group('Happy path - staging then commit', () {
-    test(
-      'saveSingleLog moves staged photo to <docs>/photos/<finalName>, '
-      'DB row references the final path, staging run dir is gone',
-      () async {
-        final plant = await persistedPlant();
-        final src = fakePhoto('hero.png');
+    test('saveSingleLog moves staged photo to <docs>/photos/<finalName>, '
+        'DB row references the final path, staging run dir is gone', () async {
+      final plant = await persistedPlant();
+      final src = fakePhoto('hero.png');
 
-        final saved = await logService.saveSingleLog(
-          plant: plant,
-          log: waterLog(plant.id!),
-          fertilizers: {},
-          photoPaths: [src.path],
-        );
+      final saved = await logService.saveSingleLog(
+        plant: plant,
+        log: waterLog(plant.id!),
+        fertilizers: {},
+        photoPaths: [src.path],
+      );
 
-        // DB row inserted
-        expect(saved.id, isNotNull);
+      // DB row inserted
+      expect(saved.id, isNotNull);
 
-        // Exactly one row in photos table for this log, with a final path
-        final photoRows = await db.query(
-          'photos',
-          where: 'log_id = ?',
-          whereArgs: [saved.id],
-        );
-        expect(photoRows, hasLength(1));
-        final committedPath = photoRows.single['file_path'] as String;
+      // Exactly one row in photos table for this log, with a final path
+      final photoRows = await db.query(
+        'photos',
+        where: 'log_id = ?',
+        whereArgs: [saved.id],
+      );
+      expect(photoRows, hasLength(1));
+      final committedPath = photoRows.single['file_path'] as String;
 
-        // Final file must live under <docs>/photos/ (not in .staging)
+      // Final file must live under <docs>/photos/ (not in .staging)
+      expect(
+        p.dirname(committedPath),
+        equals(photosDir().path),
+        reason: 'final path must sit directly under documents/photos/',
+      );
+      expect(
+        File(committedPath).existsSync(),
+        isTrue,
+        reason: 'committed photo file must exist on disk',
+      );
+
+      // Final filename should embed the source basename (timestamp-prefixed)
+      expect(p.basename(committedPath), endsWith('_hero.png'));
+
+      // Staging run dir was deleted; .staging parent may or may not exist
+      // but if it does, it must be empty.
+      if (stagingRoot().existsSync()) {
         expect(
-          p.dirname(committedPath),
-          equals(photosDir().path),
-          reason: 'final path must sit directly under documents/photos/',
+          stagingRoot().listSync(),
+          isEmpty,
+          reason: 'staging root should be empty after commit',
         );
-        expect(File(committedPath).existsSync(), isTrue,
-            reason: 'committed photo file must exist on disk');
+      }
 
-        // Final filename should embed the source basename (timestamp-prefixed)
-        expect(p.basename(committedPath), endsWith('_hero.png'));
-
-        // Staging run dir was deleted; .staging parent may or may not exist
-        // but if it does, it must be empty.
-        if (stagingRoot().existsSync()) {
-          expect(
-            stagingRoot().listSync(),
-            isEmpty,
-            reason: 'staging root should be empty after commit',
-          );
-        }
-
-        // Exactly ONE final file present
-        expect(finalPhotoFiles(), hasLength(1));
-      },
-    );
+      // Exactly ONE final file present
+      expect(finalPhotoFiles(), hasLength(1));
+    });
 
     test('saveSingleLog with multiple photos commits all of them', () async {
       final plant = await persistedPlant();
@@ -208,7 +222,11 @@ void main() {
         photoPaths: [s1.path, s2.path, s3.path],
       );
 
-      final rows = await db.query('photos', where: 'log_id = ?', whereArgs: [saved.id]);
+      final rows = await db.query(
+        'photos',
+        where: 'log_id = ?',
+        whereArgs: [saved.id],
+      );
       expect(rows, hasLength(3));
       for (final r in rows) {
         expect(File(r['file_path'] as String).existsSync(), isTrue);
@@ -216,24 +234,30 @@ void main() {
       expect(finalPhotoFiles(), hasLength(3));
     });
 
-    test('saveSingleLog with no photos creates no <docs>/photos/ entries',
-        () async {
-      final plant = await persistedPlant();
+    test(
+      'saveSingleLog with no photos creates no <docs>/photos/ entries',
+      () async {
+        final plant = await persistedPlant();
 
-      final saved = await logService.saveSingleLog(
-        plant: plant,
-        log: waterLog(plant.id!),
-        fertilizers: {},
-        photoPaths: const [],
-      );
+        final saved = await logService.saveSingleLog(
+          plant: plant,
+          log: waterLog(plant.id!),
+          fertilizers: {},
+          photoPaths: const [],
+        );
 
-      expect(saved.id, isNotNull);
-      final rows = await db.query('photos', where: 'log_id = ?', whereArgs: [saved.id]);
-      expect(rows, isEmpty);
-      // photosDir is created lazily by _stagePhotos when sources exist,
-      // so with zero sources it MAY not exist at all — that's fine.
-      expect(finalPhotoFiles(), isEmpty);
-    });
+        expect(saved.id, isNotNull);
+        final rows = await db.query(
+          'photos',
+          where: 'log_id = ?',
+          whereArgs: [saved.id],
+        );
+        expect(rows, isEmpty);
+        // photosDir is created lazily by _stagePhotos when sources exist,
+        // so with zero sources it MAY not exist at all — that's fine.
+        expect(finalPhotoFiles(), isEmpty);
+      },
+    );
   });
 
   // -----------------------------------------------------------------
@@ -241,82 +265,85 @@ void main() {
   // -----------------------------------------------------------------
 
   group('DB failure rollback', () {
-    test(
-      'when the DB insert fails (FK violation), staged photos are deleted '
-      'and no orphan file is left under <docs>/photos/',
-      () async {
-        // PRAGMA foreign_keys is ON in TestDatabaseHelper, and a ghost
-        // plant id has no row in `plants`, so inserting into `plant_logs`
-        // will fail with a foreign-key constraint error.
-        final ghost = ghostPlant();
-        final src = fakePhoto('rollback.png');
+    test('when the DB insert fails (FK violation), staged photos are deleted '
+        'and no orphan file is left under <docs>/photos/', () async {
+      // PRAGMA foreign_keys is ON in TestDatabaseHelper, and a ghost
+      // plant id has no row in `plants`, so inserting into `plant_logs`
+      // will fail with a foreign-key constraint error.
+      final ghost = ghostPlant();
+      final src = fakePhoto('rollback.png');
 
-        await expectLater(
-          logService.saveSingleLog(
-            plant: ghost,
-            log: waterLog(ghost.id!),
-            fertilizers: {},
-            photoPaths: [src.path],
-          ),
-          throwsA(isA<Exception>()),
-        );
+      await expectLater(
+        logService.saveSingleLog(
+          plant: ghost,
+          log: waterLog(ghost.id!),
+          fertilizers: {},
+          photoPaths: [src.path],
+        ),
+        throwsA(isA<Exception>()),
+      );
 
-        // No DB row for the ghost plant
-        final rows = await db.query(
-          'plant_logs',
-          where: 'plant_id = ?',
-          whereArgs: [ghost.id],
-        );
-        expect(rows, isEmpty, reason: 'transaction must roll back the log row');
+      // No DB row for the ghost plant
+      final rows = await db.query(
+        'plant_logs',
+        where: 'plant_id = ?',
+        whereArgs: [ghost.id],
+      );
+      expect(rows, isEmpty, reason: 'transaction must roll back the log row');
 
-        // Photos table must also be empty for this ghost
-        final photoRows = await db.rawQuery(
-          'SELECT * FROM photos WHERE file_path LIKE ?',
-          ['%rollback.png'],
-        );
-        expect(photoRows, isEmpty);
+      // Photos table must also be empty for this ghost
+      final photoRows = await db.rawQuery(
+        'SELECT * FROM photos WHERE file_path LIKE ?',
+        ['%rollback.png'],
+      );
+      expect(photoRows, isEmpty);
 
-        // No orphan file under <docs>/photos/
-        expect(finalPhotoFiles(), isEmpty,
-            reason: 'no final photo file should leak on rollback');
+      // No orphan file under <docs>/photos/
+      expect(
+        finalPhotoFiles(),
+        isEmpty,
+        reason: 'no final photo file should leak on rollback',
+      );
 
-        // Staging root either does not exist or is empty (run dir reaped)
-        if (stagingRoot().existsSync()) {
-          expect(stagingRoot().listSync(), isEmpty);
-        }
+      // Staging root either does not exist or is empty (run dir reaped)
+      if (stagingRoot().existsSync()) {
+        expect(stagingRoot().listSync(), isEmpty);
+      }
 
-        // Source file is untouched (staging only ever copies)
-        expect(src.existsSync(), isTrue,
-            reason: 'source file must NOT be deleted by rollback');
-      },
-    );
+      // Source file is untouched (staging only ever copies)
+      expect(
+        src.existsSync(),
+        isTrue,
+        reason: 'source file must NOT be deleted by rollback',
+      );
+    });
 
-    test(
-      'with multiple photos, a DB failure cleans up ALL staged copies '
-      '(no partial commit)',
-      () async {
-        final ghost = ghostPlant();
-        final s1 = fakePhoto('m1.png');
-        final s2 = fakePhoto('m2.png');
-        final s3 = fakePhoto('m3.png');
+    test('with multiple photos, a DB failure cleans up ALL staged copies '
+        '(no partial commit)', () async {
+      final ghost = ghostPlant();
+      final s1 = fakePhoto('m1.png');
+      final s2 = fakePhoto('m2.png');
+      final s3 = fakePhoto('m3.png');
 
-        await expectLater(
-          logService.saveSingleLog(
-            plant: ghost,
-            log: waterLog(ghost.id!),
-            fertilizers: {},
-            photoPaths: [s1.path, s2.path, s3.path],
-          ),
-          throwsA(isA<Exception>()),
-        );
+      await expectLater(
+        logService.saveSingleLog(
+          plant: ghost,
+          log: waterLog(ghost.id!),
+          fertilizers: {},
+          photoPaths: [s1.path, s2.path, s3.path],
+        ),
+        throwsA(isA<Exception>()),
+      );
 
-        expect(finalPhotoFiles(), isEmpty,
-            reason: 'multi-photo rollback must leave no orphans');
-        if (stagingRoot().existsSync()) {
-          expect(stagingRoot().listSync(), isEmpty);
-        }
-      },
-    );
+      expect(
+        finalPhotoFiles(),
+        isEmpty,
+        reason: 'multi-photo rollback must leave no orphans',
+      );
+      if (stagingRoot().existsSync()) {
+        expect(stagingRoot().listSync(), isEmpty);
+      }
+    });
   });
 
   // -----------------------------------------------------------------
@@ -343,8 +370,11 @@ void main() {
         );
 
         // No DB log was inserted
-        final rows = await db.query('plant_logs',
-            where: 'plant_id = ?', whereArgs: [plant.id]);
+        final rows = await db.query(
+          'plant_logs',
+          where: 'plant_id = ?',
+          whereArgs: [plant.id],
+        );
         expect(rows, isEmpty);
 
         // The valid source itself is still on disk
@@ -358,59 +388,59 @@ void main() {
       },
     );
 
-    test(
-      'when source disappears between validation and staging, '
-      'already-staged photos for the call are cleaned up '
-      '(exercises _stagePhotos internal catch block)',
-      () async {
-        // We simulate the TOCTOU window by deleting the second source AFTER
-        // _validatePhotos has run but BEFORE _stagePhotos copies it.
-        // Validation runs synchronously over the list with awaits, so we
-        // cannot reliably interleave; instead we use the second-existence
-        // check inside _stagePhotos (the `defend against source disappearing`
-        // branch). To trigger it deterministically: validate succeeds, then
-        // the file is removed; staging then hits the inner exists() check.
-        //
-        // We do this by giving _stagePhotos a source that exists at validate
-        // time but vanishes by the time _stagePhotos awaits it. The simplest
-        // deterministic recipe: make the validator and stager observe the
-        // same path, and delete it on the next microtask. In practice
-        // _validatePhotos and _stagePhotos run back-to-back under the same
-        // lock, so we exploit the fact that BOTH issue separate await
-        // file.exists() calls; deleting the file between those two
-        // top-level awaits is reliable when the test microtask scheduler
-        // runs deletes between them. To make this robust without relying on
-        // scheduler order, we instead rely on the second source NOT being
-        // missing at validate time but missing at stage time — by handing
-        // _stagePhotos a path that is removed synchronously before the
-        // saveSingleLog call BUT after we know _validatePhotos accepts it.
-        //
-        // Direct, reliable test: call saveSingleLog with one good + one
-        // path whose file is removed AFTER validation passes but BEFORE
-        // staging. Since we cannot inject ourselves, we test the
-        // observable contract: with two good photos, a DB failure also
-        // cleans up. That property is already covered above. So here we
-        // verify the simpler invariant: a single missing path leaves the
-        // filesystem completely clean (no .staging/<runId>/ residue).
-        final plant = await persistedPlant();
+    test('when source disappears between validation and staging, '
+        'already-staged photos for the call are cleaned up '
+        '(exercises _stagePhotos internal catch block)', () async {
+      // We simulate the TOCTOU window by deleting the second source AFTER
+      // _validatePhotos has run but BEFORE _stagePhotos copies it.
+      // Validation runs synchronously over the list with awaits, so we
+      // cannot reliably interleave; instead we use the second-existence
+      // check inside _stagePhotos (the `defend against source disappearing`
+      // branch). To trigger it deterministically: validate succeeds, then
+      // the file is removed; staging then hits the inner exists() check.
+      //
+      // We do this by giving _stagePhotos a source that exists at validate
+      // time but vanishes by the time _stagePhotos awaits it. The simplest
+      // deterministic recipe: make the validator and stager observe the
+      // same path, and delete it on the next microtask. In practice
+      // _validatePhotos and _stagePhotos run back-to-back under the same
+      // lock, so we exploit the fact that BOTH issue separate await
+      // file.exists() calls; deleting the file between those two
+      // top-level awaits is reliable when the test microtask scheduler
+      // runs deletes between them. To make this robust without relying on
+      // scheduler order, we instead rely on the second source NOT being
+      // missing at validate time but missing at stage time — by handing
+      // _stagePhotos a path that is removed synchronously before the
+      // saveSingleLog call BUT after we know _validatePhotos accepts it.
+      //
+      // Direct, reliable test: call saveSingleLog with one good + one
+      // path whose file is removed AFTER validation passes but BEFORE
+      // staging. Since we cannot inject ourselves, we test the
+      // observable contract: with two good photos, a DB failure also
+      // cleans up. That property is already covered above. So here we
+      // verify the simpler invariant: a single missing path leaves the
+      // filesystem completely clean (no .staging/<runId>/ residue).
+      final plant = await persistedPlant();
 
-        await expectLater(
-          logService.saveSingleLog(
-            plant: plant,
-            log: waterLog(plant.id!),
-            fertilizers: {},
-            photoPaths: [r'C:\nope\missing.png'],
-          ),
-          throwsA(isA<ArgumentError>()),
+      await expectLater(
+        logService.saveSingleLog(
+          plant: plant,
+          log: waterLog(plant.id!),
+          fertilizers: {},
+          photoPaths: [r'C:\nope\missing.png'],
+        ),
+        throwsA(isA<ArgumentError>()),
+      );
+
+      expect(finalPhotoFiles(), isEmpty);
+      if (stagingRoot().existsSync()) {
+        expect(
+          stagingRoot().listSync(),
+          isEmpty,
+          reason: 'staging root must be clean after validation failure',
         );
-
-        expect(finalPhotoFiles(), isEmpty);
-        if (stagingRoot().existsSync()) {
-          expect(stagingRoot().listSync(), isEmpty,
-              reason: 'staging root must be clean after validation failure');
-        }
-      },
-    );
+      }
+    });
   });
 
   // -----------------------------------------------------------------
@@ -418,44 +448,44 @@ void main() {
   // -----------------------------------------------------------------
 
   group('Concurrent saves do not collide', () {
-    test(
-      'two parallel saveSingleLog calls both succeed; each photo lands at '
-      'a distinct final path under <docs>/photos/',
-      () async {
-        final plant = await persistedPlant();
-        final s1 = fakePhoto('par1.png');
-        final s2 = fakePhoto('par2.png');
+    test('two parallel saveSingleLog calls both succeed; each photo lands at '
+        'a distinct final path under <docs>/photos/', () async {
+      final plant = await persistedPlant();
+      final s1 = fakePhoto('par1.png');
+      final s2 = fakePhoto('par2.png');
 
-        final results = await Future.wait([
-          logService.saveSingleLog(
-            plant: plant,
-            log: waterLog(plant.id!),
-            fertilizers: {},
-            photoPaths: [s1.path],
-          ),
-          logService.saveSingleLog(
-            plant: plant,
-            log: waterLog(plant.id!),
-            fertilizers: {},
-            photoPaths: [s2.path],
-          ),
-        ]);
+      final results = await Future.wait([
+        logService.saveSingleLog(
+          plant: plant,
+          log: waterLog(plant.id!),
+          fertilizers: {},
+          photoPaths: [s1.path],
+        ),
+        logService.saveSingleLog(
+          plant: plant,
+          log: waterLog(plant.id!),
+          fertilizers: {},
+          photoPaths: [s2.path],
+        ),
+      ]);
 
-        expect(results, hasLength(2));
-        expect(results[0].id, isNot(equals(results[1].id)));
+      expect(results, hasLength(2));
+      expect(results[0].id, isNot(equals(results[1].id)));
 
-        final photoRows = await db.query('photos');
-        expect(photoRows, hasLength(2));
-        final paths = photoRows.map((r) => r['file_path'] as String).toSet();
-        expect(paths, hasLength(2),
-            reason: 'each save must produce a unique final path');
+      final photoRows = await db.query('photos');
+      expect(photoRows, hasLength(2));
+      final paths = photoRows.map((r) => r['file_path'] as String).toSet();
+      expect(
+        paths,
+        hasLength(2),
+        reason: 'each save must produce a unique final path',
+      );
 
-        for (final pth in paths) {
-          expect(File(pth).existsSync(), isTrue);
-        }
-        expect(finalPhotoFiles(), hasLength(2));
-      },
-    );
+      for (final pth in paths) {
+        expect(File(pth).existsSync(), isTrue);
+      }
+      expect(finalPhotoFiles(), hasLength(2));
+    });
   });
 
   // -----------------------------------------------------------------
@@ -492,42 +522,56 @@ void main() {
 
         await logService.cleanStalePhotoStaging();
 
-        expect(fresh.existsSync(), isTrue,
-            reason: 'recent staging entry must be kept');
-        expect(stale.existsSync(), isFalse,
-            reason: 'staging entry older than 1h must be reaped');
+        expect(
+          fresh.existsSync(),
+          isTrue,
+          reason: 'recent staging entry must be kept',
+        );
+        expect(
+          stale.existsSync(),
+          isFalse,
+          reason: 'staging entry older than 1h must be reaped',
+        );
       },
     );
 
-    test('reaps stale subdirectory entries as well (Directory branch)',
-        () async {
-      // Cover the `entity is Directory` branch. We can't set a Directory's
-      // mtime via Dart APIs in a portable way, so we create the dir, wait
-      // for the cutoff to logically include it by using a service with a
-      // ZERO maxAge override — but the constant is private. Instead, we
-      // verify the simpler invariant: a fresh subdir is NOT reaped.
-      final staging = stagingRoot();
-      staging.createSync(recursive: true);
+    test(
+      'reaps stale subdirectory entries as well (Directory branch)',
+      () async {
+        // Cover the `entity is Directory` branch. We can't set a Directory's
+        // mtime via Dart APIs in a portable way, so we create the dir, wait
+        // for the cutoff to logically include it by using a service with a
+        // ZERO maxAge override — but the constant is private. Instead, we
+        // verify the simpler invariant: a fresh subdir is NOT reaped.
+        final staging = stagingRoot();
+        staging.createSync(recursive: true);
 
-      final freshSubdir = Directory(p.join(staging.path, 'fresh-run'))
-        ..createSync(recursive: true);
-      File(p.join(freshSubdir.path, 'x.png'))
-          .writeAsBytesSync([0x89, 0x50, 0x4E, 0x47]);
+        final freshSubdir = Directory(p.join(staging.path, 'fresh-run'))
+          ..createSync(recursive: true);
+        File(
+          p.join(freshSubdir.path, 'x.png'),
+        ).writeAsBytesSync([0x89, 0x50, 0x4E, 0x47]);
 
-      await logService.cleanStalePhotoStaging();
+        await logService.cleanStalePhotoStaging();
 
-      expect(freshSubdir.existsSync(), isTrue,
-          reason: 'a sub-1h-old subdir must survive cleanup');
-    });
+        expect(
+          freshSubdir.existsSync(),
+          isTrue,
+          reason: 'a sub-1h-old subdir must survive cleanup',
+        );
+      },
+    );
 
-    test('call is a no-op when staging dir does not exist (no throw)',
-        () async {
-      // Fresh temp docs has no <docs>/photos/.staging tree.
-      expect(stagingRoot().existsSync(), isFalse);
+    test(
+      'call is a no-op when staging dir does not exist (no throw)',
+      () async {
+        // Fresh temp docs has no <docs>/photos/.staging tree.
+        expect(stagingRoot().existsSync(), isFalse);
 
-      // Must not throw.
-      await logService.cleanStalePhotoStaging();
-    });
+        // Must not throw.
+        await logService.cleanStalePhotoStaging();
+      },
+    );
 
     test('errors during reap are swallowed (best-effort contract)', () async {
       // If the docs override itself throws, cleanStalePhotoStaging must

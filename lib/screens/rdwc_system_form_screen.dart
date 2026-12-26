@@ -66,12 +66,13 @@ class _RdwcSystemFormScreenState extends State<RdwcSystemFormScreen> {
   Future<void> _loadData() async {
     final settings = await _settingsRepo.getSettings();
     final rooms = await _roomRepo.findAll();
-    if (mounted)
+    if (mounted) {
       setState(() {
         _t = AppTranslations(settings.language);
         _rooms = rooms;
         _isLoading = false;
       });
+    }
   }
 
   @override
@@ -94,86 +95,92 @@ class _RdwcSystemFormScreenState extends State<RdwcSystemFormScreen> {
           ? const Center(child: CircularProgressIndicator(color: DT.accent))
           : Form(
               key: _formKey,
-              child: ListView(
+              child: SingleChildScrollView(
                 padding: const EdgeInsets.all(16),
-                children: [
-                  PlantryFormField(
-                    controller: _nameController,
-                    label: _t['system_name'],
-                    hint: 'z.B. Hauptzelt System',
-                    validator: (v) => v!.isEmpty ? _t['required_field'] : null,
-                  ),
-                  const SizedBox(height: 16),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: PlantryFormField(
-                          controller: _capacityController,
-                          label: _t['max_capacity'],
-                          keyboardType: TextInputType.number,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    PlantryFormField(
+                      controller: _nameController,
+                      label: _t['system_name'],
+                      hint: 'z.B. Hauptzelt System',
+                      validator: (v) =>
+                          v!.isEmpty ? _t['required_field'] : null,
+                    ),
+                    const SizedBox(height: 16),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: PlantryFormField(
+                            controller: _capacityController,
+                            label: _t['max_capacity'],
+                            keyboardType: TextInputType.number,
+                          ),
                         ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: PlantryFormField(
-                          controller: _bucketsController,
-                          label: _t['bucket_count'],
-                          keyboardType: TextInputType.number,
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: PlantryFormField(
+                            controller: _bucketsController,
+                            label: _t['bucket_count'],
+                            keyboardType: TextInputType.number,
+                          ),
                         ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 24),
+                      ],
+                    ),
+                    const SizedBox(height: 24),
 
-                  _section(_t['ec_target_hint']),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: PlantryFormField(
-                          controller: _ecMinController,
-                          label: _t['ec_target_min'],
-                          hint: 'z.B. 1.4',
-                          keyboardType: TextInputType.number,
-                          validator: (v) {
-                            if (v != null &&
-                                v.isNotEmpty &&
-                                SafeParsers.parseUserDouble(v) == null)
-                              return _t['invalid_number'];
-                            return null;
-                          },
+                    _section(_t['ec_target_hint']),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: PlantryFormField(
+                            controller: _ecMinController,
+                            label: _t['ec_target_min'],
+                            hint: 'z.B. 1.4',
+                            keyboardType: TextInputType.number,
+                            validator: (v) {
+                              if (v != null &&
+                                  v.isNotEmpty &&
+                                  SafeParsers.parseUserDouble(v) == null) {
+                                return _t['invalid_number'];
+                              }
+                              return null;
+                            },
+                          ),
                         ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: PlantryFormField(
-                          controller: _ecMaxController,
-                          label: _t['ec_target_max'],
-                          hint: 'z.B. 2.0',
-                          keyboardType: TextInputType.number,
-                          validator: (v) {
-                            if (v != null &&
-                                v.isNotEmpty &&
-                                SafeParsers.parseUserDouble(v) == null)
-                              return _t['invalid_number'];
-                            return null;
-                          },
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: PlantryFormField(
+                            controller: _ecMaxController,
+                            label: _t['ec_target_max'],
+                            hint: 'z.B. 2.0',
+                            keyboardType: TextInputType.number,
+                            validator: (v) {
+                              if (v != null &&
+                                  v.isNotEmpty &&
+                                  SafeParsers.parseUserDouble(v) == null) {
+                                return _t['invalid_number'];
+                              }
+                              return null;
+                            },
+                          ),
                         ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 24),
+                      ],
+                    ),
+                    const SizedBox(height: 24),
 
-                  _section(_t['add_grow_room_section']),
-                  _roomDropdown(),
-                  const SizedBox(height: 32),
+                    _section(_t['add_grow_room_section']),
+                    _roomDropdown(),
+                    const SizedBox(height: 32),
 
-                  PlantryButton(
-                    label: _t['save'],
-                    onPressed: _isSaving ? null : _save,
-                    fullWidth: true,
-                  ),
-                  const SizedBox(height: 40),
-                ],
+                    PlantryButton(
+                      label: _t['save'],
+                      onPressed: _isSaving ? null : _save,
+                      fullWidth: true,
+                    ),
+                    const SizedBox(height: 40),
+                  ],
+                ),
               ),
             ),
     );

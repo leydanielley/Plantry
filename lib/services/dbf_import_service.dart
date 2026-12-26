@@ -178,6 +178,7 @@ class DbfImportService {
         brand: 'HydroBuddy', // Mark as imported from HydroBuddy
         npk: npkString,
         type: type,
+        isCustom: true,
         formula:
             chemicalFormula, // ✅ FIX: Use the chemical formula from FORMULA field
         source: record['SOURCE'],
@@ -188,6 +189,7 @@ class DbfImportService {
             ? ppmPerUnit
             : null, // Auto-calculated ppm per ml/g
         // Macronutrients
+        n: totalN > 0 ? totalN : null,
         nNO3: nNo3 > 0 ? nNo3 : null,
         nNH4: nNh4 > 0 ? nNh4 : null,
         p: p > 0 ? p : null,

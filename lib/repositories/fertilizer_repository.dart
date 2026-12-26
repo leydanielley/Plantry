@@ -87,8 +87,8 @@ class FertilizerRepository
     );
   }
 
-  /// Prüft ob Dünger in aktiven Rezepten verwendet wird.
-  /// Historische Logs blockieren das Löschen NICHT — nur Rezepte.
+  /// Prüft ob Dünger in aktiven Rezepten oder Vorlagen verwendet wird.
+  /// Historische Logs blockieren das Löschen NICHT — nur Rezepte/Vorlagen.
   @override
   Future<bool> isInUse(int id) async {
     return handleQuery(
@@ -102,7 +102,15 @@ class FertilizerRepository
               ),
             ) ??
             0;
-        return recipeCount > 0;
+        final templateCount =
+            Sqflite.firstIntValue(
+              await db.rawQuery(
+                'SELECT COUNT(*) FROM template_fertilizers WHERE fertilizer_id = ?',
+                [id],
+              ),
+            ) ??
+            0;
+        return (recipeCount + templateCount) > 0;
       },
       operationName: 'isInUse',
       defaultValue: false,
@@ -113,77 +121,141 @@ class FertilizerRepository
   /// Gibt detaillierte Nutzungs-Statistik zurück
   @override
   Future<Map<String, int>> getUsageDetails(int id) async {
-    final db = await _dbHelper.database;
+    return handleQuery(
+      operation: () async {
+        final db = await _dbHelper.database;
+        int setsCount = 0;
+        try {
+          setsCount =
+              Sqflite.firstIntValue(
+                await db.rawQuery(
+                  'SELECT COUNT(*) FROM fertilizer_set_items WHERE fertilizer_id = ?',
+                  [id],
+                ),
+              ) ??
+              0;
+        } catch (_) {
+          // Table may be absent on legacy test schemas (<v40)
+        }
 
-    return {
-      'recipes':
-          Sqflite.firstIntValue(
-            await db.rawQuery(
-              'SELECT COUNT(*) FROM rdwc_recipe_fertilizers WHERE fertilizer_id = ?',
-              [id],
-            ),
-          ) ??
-          0,
-      'rdwc_logs':
-          Sqflite.firstIntValue(
-            await db.rawQuery(
-              'SELECT COUNT(*) FROM rdwc_log_fertilizers WHERE fertilizer_id = ?',
-              [id],
-            ),
-          ) ??
-          0,
-      'plant_logs':
-          Sqflite.firstIntValue(
-            await db.rawQuery(
-              'SELECT COUNT(*) FROM log_fertilizers WHERE fertilizer_id = ?',
-              [id],
-            ),
-          ) ??
-          0,
-    };
+        return {
+          'recipes':
+              Sqflite.firstIntValue(
+                await db.rawQuery(
+                  'SELECT COUNT(*) FROM rdwc_recipe_fertilizers WHERE fertilizer_id = ?',
+                  [id],
+                ),
+              ) ??
+              0,
+          'templates':
+              Sqflite.firstIntValue(
+                await db.rawQuery(
+                  'SELECT COUNT(*) FROM template_fertilizers WHERE fertilizer_id = ?',
+                  [id],
+                ),
+              ) ??
+              0,
+          'sets': setsCount,
+          'rdwc_logs':
+              Sqflite.firstIntValue(
+                await db.rawQuery(
+                  'SELECT COUNT(*) FROM rdwc_log_fertilizers WHERE fertilizer_id = ?',
+                  [id],
+                ),
+              ) ??
+              0,
+          'plant_logs':
+              Sqflite.firstIntValue(
+                await db.rawQuery(
+                  'SELECT COUNT(*) FROM log_fertilizers WHERE fertilizer_id = ?',
+                  [id],
+                ),
+              ) ??
+              0,
+        };
+      },
+      operationName: 'getUsageDetails',
+      defaultValue: const {
+        'recipes': 0,
+        'templates': 0,
+        'sets': 0,
+        'rdwc_logs': 0,
+        'plant_logs': 0,
+      },
+      context: {'id': id},
+    );
   }
 
-  /// Dünger löschen.
-  /// Blockiert wenn der Dünger noch in aktiven Rezepten verwendet wird.
-  /// Historische Log-Verknüpfungen (rdwc_log_fertilizers, log_fertilizers)
-  /// werden automatisch mitgelöscht — die Logs selbst bleiben erhalten.
+  /// Dünger atomar in einer Transaktion löschen.
+  /// Blockiert wenn der Dünger noch in aktiven Rezepten oder Vorlagen verwendet wird
+  /// (BEVOR historische Log-Verknüpfungen gelöscht werden!).
   @override
   Future<int> delete(int id) async {
     return handleMutation(
       operation: () async {
         final db = await _dbHelper.database;
 
-        // Only recipes hard-block deletion
-        final recipeCount =
-            Sqflite.firstIntValue(
-              await db.rawQuery(
-                'SELECT COUNT(*) FROM rdwc_recipe_fertilizers WHERE fertilizer_id = ?',
-                [id],
-              ),
-            ) ??
-            0;
+        return await db.transaction((txn) async {
+          final recipeCount =
+              Sqflite.firstIntValue(
+                await txn.rawQuery(
+                  'SELECT COUNT(*) FROM rdwc_recipe_fertilizers WHERE fertilizer_id = ?',
+                  [id],
+                ),
+              ) ??
+              0;
 
-        if (recipeCount > 0) {
-          throw RepositoryException.conflict(
-            'Dünger kann nicht gelöscht werden. '
-            'Er wird noch in $recipeCount Rezept${recipeCount > 1 ? 'en' : ''} verwendet. '
-            'Bitte zuerst aus den Rezepten entfernen.',
+          final templateCount =
+              Sqflite.firstIntValue(
+                await txn.rawQuery(
+                  'SELECT COUNT(*) FROM template_fertilizers WHERE fertilizer_id = ?',
+                  [id],
+                ),
+              ) ??
+              0;
+
+          if (recipeCount > 0 || templateCount > 0) {
+            final blockers = <String>[
+              if (recipeCount > 0)
+                '$recipeCount Rezept${recipeCount > 1 ? 'en' : ''}',
+              if (templateCount > 0)
+                '$templateCount Vorlage${templateCount > 1 ? 'n' : ''}',
+            ];
+            throw RepositoryException.conflict(
+              'Dünger kann nicht gelöscht werden. '
+              'Er wird noch in ${blockers.join(' und ')} verwendet. '
+              'Bitte zuerst daraus entfernen.',
+            );
+          }
+
+          // Clean up historical log & set references atomically inside the TX
+          await txn.delete(
+            'rdwc_log_fertilizers',
+            where: 'fertilizer_id = ?',
+            whereArgs: [id],
           );
-        }
+          await txn.delete(
+            'log_fertilizers',
+            where: 'fertilizer_id = ?',
+            whereArgs: [id],
+          );
+          final fsiExists = await txn.rawQuery(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='fertilizer_set_items'",
+          );
+          if (fsiExists.isNotEmpty) {
+            await txn.delete(
+              'fertilizer_set_items',
+              where: 'fertilizer_id = ?',
+              whereArgs: [id],
+            );
+          }
 
-        // Clean up historical log references (logs themselves remain intact)
-        await db.delete(
-          'rdwc_log_fertilizers',
-          where: 'fertilizer_id = ?',
-          whereArgs: [id],
-        );
-        await db.delete(
-          'log_fertilizers',
-          where: 'fertilizer_id = ?',
-          whereArgs: [id],
-        );
-
-        return await db.delete('fertilizers', where: 'id = ?', whereArgs: [id]);
+          return await txn.delete(
+            'fertilizers',
+            where: 'id = ?',
+            whereArgs: [id],
+          );
+        });
       },
       operationName: 'delete',
       context: {'id': id},

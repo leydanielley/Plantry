@@ -25,6 +25,7 @@ import 'package:growlog_app/repositories/grow_repository.dart';
 import 'package:growlog_app/repositories/room_repository.dart';
 import 'package:growlog_app/repositories/plant_log_repository.dart';
 import 'package:growlog_app/repositories/fertilizer_repository.dart';
+import 'package:growlog_app/repositories/fertilizer_set_repository.dart';
 import 'package:growlog_app/repositories/log_fertilizer_repository.dart';
 import 'package:growlog_app/repositories/photo_repository.dart';
 import 'package:growlog_app/repositories/hardware_repository.dart';
@@ -48,6 +49,7 @@ import 'package:growlog_app/services/health_score_service.dart';
 import 'package:growlog_app/services/warning_service.dart';
 import 'package:growlog_app/services/harvest_service.dart';
 import 'package:growlog_app/services/notification_service.dart';
+import 'package:growlog_app/providers/settings_provider.dart';
 
 import 'package:growlog_app/utils/app_logger.dart';
 
@@ -70,7 +72,10 @@ Future<void> setupServiceLocator() async {
   // ═══════════════════════════════════════════
   // DATABASE
   // ═══════════════════════════════════════════
-  getIt.registerLazySingleton<DatabaseHelper>(() => DatabaseHelper.instance);
+  getIt.registerLazySingleton<DatabaseHelper>(
+    () => DatabaseHelper.instance,
+    dispose: (db) => db.close(),
+  );
 
   // ═══════════════════════════════════════════
   // REPOSITORIES (Interface-based Singletons)
@@ -85,6 +90,10 @@ Future<void> setupServiceLocator() async {
 
   getIt.registerLazySingleton<IFertilizerRepository>(
     () => FertilizerRepository(),
+  );
+
+  getIt.registerLazySingleton<FertilizerSetRepository>(
+    () => FertilizerSetRepository(),
   );
 
   getIt.registerLazySingleton<ILogFertilizerRepository>(
@@ -134,11 +143,22 @@ Future<void> setupServiceLocator() async {
     () => NotificationService(),
   );
 
+  // ═══════════════════════════════════════════
+  // PROVIDERS (Global Singletons)
+  // ═══════════════════════════════════════════
+  getIt.registerLazySingleton<SettingsProvider>(
+    () => SettingsProvider(
+      getIt<ISettingsRepository>(),
+      notificationService: getIt<INotificationService>(),
+    ),
+    dispose: (provider) => provider.dispose(),
+  );
+
   AppLogger.info('ServiceLocator', '✅ Dependency injection setup complete');
   AppLogger.debug(
     'ServiceLocator',
     'Registered services',
-    'Repositories: 12, Services: 6',
+    'Repositories: 13, Services: 6, Providers: 1',
   );
 }
 

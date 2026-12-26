@@ -17,22 +17,22 @@ class FertilizerSetRepository with RepositoryErrorHandler {
     return handleQuery(
       operation: () async {
         final db = await _dbHelper.database;
-        final sets = await db.query(
-          'fertilizer_sets',
-          orderBy: 'created_at DESC',
-        );
+        final rows = await db.rawQuery('''
+          SELECT fs.*, COUNT(fsi.id) AS item_count
+          FROM fertilizer_sets fs
+          LEFT JOIN fertilizer_set_items fsi ON fsi.set_id = fs.id
+          GROUP BY fs.id
+          ORDER BY fs.created_at DESC
+        ''');
 
-        final result = <FertilizerSet>[];
-        for (final s in sets) {
-          final id = s['id'] as int;
-          final countResult = await db.rawQuery(
-            'SELECT COUNT(*) as cnt FROM fertilizer_set_items WHERE set_id = ?',
-            [id],
-          );
-          final count = (countResult.first['cnt'] as int?) ?? 0;
-          result.add(FertilizerSet.fromMap(s, itemCount: count));
-        }
-        return result;
+        return rows
+            .map(
+              (row) => FertilizerSet.fromMap(
+                row,
+                itemCount: (row['item_count'] as num?)?.toInt() ?? 0,
+              ),
+            )
+            .toList();
       },
       operationName: 'findAll',
       defaultValue: [],

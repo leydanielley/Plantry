@@ -207,165 +207,171 @@ class _RdwcQuickMeasurementScreenState
       ),
       body: Form(
         key: _formKey,
-        child: ListView(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.all(16),
-          children: [
-            // Info card
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: DT.info.withValues(alpha: 0.1),
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: DT.info.withValues(alpha: 0.3)),
-              ),
-              child: Row(
-                children: [
-                  const Icon(Icons.info_outline, size: 16, color: DT.info),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      _t['quick_measurement_hint'],
-                      style: const TextStyle(fontSize: 12, color: DT.info),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // Info card
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: DT.info.withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: DT.info.withValues(alpha: 0.3)),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.info_outline, size: 16, color: DT.info),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        _t['quick_measurement_hint'],
+                        style: const TextStyle(fontSize: 12, color: DT.info),
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
-            const SizedBox(height: 24),
+              const SizedBox(height: 24),
 
-            // Date picker
-            InkWell(
-              onTap: () async {
-                final picked = await showDatePicker(
-                  context: context,
-                  initialDate: _logDate,
-                  firstDate: DateTime(2020),
-                  lastDate: DateTime.now(),
-                );
-                if (!mounted) return;
-                if (picked != null) setState(() => _logDate = picked);
-              },
-              child: InputDecorator(
+              // Date picker
+              InkWell(
+                onTap: () async {
+                  final picked = await showDatePicker(
+                    context: context,
+                    initialDate: _logDate,
+                    firstDate: DateTime(2020),
+                    lastDate: DateTime.now(),
+                  );
+                  if (!mounted) return;
+                  if (picked != null) setState(() => _logDate = picked);
+                },
+                child: InputDecorator(
+                  decoration: InputDecoration(
+                    labelText: _t['date'],
+                    prefixIcon: const Icon(
+                      Icons.calendar_today,
+                      color: DT.info,
+                    ),
+                    border: const OutlineInputBorder(),
+                  ),
+                  child: Text(
+                    DateFormat('dd.MM.yyyy').format(_logDate),
+                    style: const TextStyle(fontSize: 16),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+
+              // Current Level
+              TextFormField(
+                controller: _levelController,
                 decoration: InputDecoration(
-                  labelText: _t['date'],
-                  prefixIcon: const Icon(Icons.calendar_today, color: DT.info),
+                  labelText: _t['current_level'],
+                  hintText: _t['rdwc_hint_level'],
+                  prefixIcon: const Icon(Icons.water_drop),
+                  suffixText: _settings.volumeUnit == VolumeUnit.liter
+                      ? 'L'
+                      : 'gal',
                   border: const OutlineInputBorder(),
                 ),
-                child: Text(
-                  DateFormat('dd.MM.yyyy').format(_logDate),
-                  style: const TextStyle(fontSize: 16),
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
                 ),
-              ),
-            ),
-            const SizedBox(height: 16),
-
-            // Current Level
-            TextFormField(
-              controller: _levelController,
-              decoration: InputDecoration(
-                labelText: _t['current_level'],
-                hintText: _t['rdwc_hint_level'],
-                prefixIcon: const Icon(Icons.water_drop),
-                suffixText: _settings.volumeUnit == VolumeUnit.liter
-                    ? 'L'
-                    : 'gal',
-                border: const OutlineInputBorder(),
-              ),
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
-              ),
-              validator: (value) {
-                if (value == null || value.isEmpty) {
-                  return _t['level_required'];
-                }
-                final number = SafeParsers.parseUserDouble(value);
-                if (number == null || number < 0) {
-                  return _t['invalid_number'];
-                }
-                return null;
-              },
-            ),
-            const SizedBox(height: 16),
-
-            // pH
-            TextFormField(
-              controller: _phController,
-              decoration: InputDecoration(
-                labelText: '${_t['current_ph']} (${_t['optional']})',
-                hintText: _t['rdwc_hint_ph'],
-                prefixIcon: const Icon(Icons.water),
-                border: const OutlineInputBorder(),
-              ),
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
-              ),
-              validator: (value) {
-                if (value != null && value.isNotEmpty) {
-                  final number = SafeParsers.parseUserDouble(value);
-                  if (number == null || number < 0 || number > 14) {
-                    return _t['invalid_ph'];
+                validator: (value) {
+                  if (value == null || value.isEmpty) {
+                    return _t['level_required'];
                   }
-                }
-                return null;
-              },
-            ),
-            const SizedBox(height: 16),
-
-            // EC
-            TextFormField(
-              controller: _ecController,
-              decoration: InputDecoration(
-                labelText: '${_t['current_ec']} (${_t['optional']})',
-                hintText: _t['rdwc_hint_ec'],
-                prefixIcon: const Icon(Icons.analytics),
-                suffixText: 'mS/cm',
-                border: const OutlineInputBorder(),
-              ),
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
-              ),
-              validator: (value) {
-                if (value != null && value.isNotEmpty) {
                   final number = SafeParsers.parseUserDouble(value);
                   if (number == null || number < 0) {
                     return _t['invalid_number'];
                   }
-                }
-                return null;
-              },
-            ),
-            const SizedBox(height: 16),
-
-            // Note
-            TextFormField(
-              controller: _noteController,
-              decoration: InputDecoration(
-                labelText: '${_t['note']} (${_t['optional']})',
-                hintText: _t['add_notes_here'],
-                prefixIcon: const Icon(Icons.notes),
-                border: const OutlineInputBorder(),
+                  return null;
+                },
               ),
-              maxLines: 3,
-            ),
-            const SizedBox(height: 24),
+              const SizedBox(height: 16),
 
-            // Save Button
-            ElevatedButton.icon(
-              onPressed: _isSaving ? null : _save,
-              icon: _isSaving
-                  ? const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.save),
-              label: Text(_isSaving ? _t['saving'] : _t['save']),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: DT.info,
-                padding: const EdgeInsets.symmetric(vertical: 16),
+              // pH
+              TextFormField(
+                controller: _phController,
+                decoration: InputDecoration(
+                  labelText: '${_t['current_ph']} (${_t['optional']})',
+                  hintText: _t['rdwc_hint_ph'],
+                  prefixIcon: const Icon(Icons.water),
+                  border: const OutlineInputBorder(),
+                ),
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                validator: (value) {
+                  if (value != null && value.isNotEmpty) {
+                    final number = SafeParsers.parseUserDouble(value);
+                    if (number == null || number < 0 || number > 14) {
+                      return _t['invalid_ph'];
+                    }
+                  }
+                  return null;
+                },
               ),
-            ),
-          ],
+              const SizedBox(height: 16),
+
+              // EC
+              TextFormField(
+                controller: _ecController,
+                decoration: InputDecoration(
+                  labelText: '${_t['current_ec']} (${_t['optional']})',
+                  hintText: _t['rdwc_hint_ec'],
+                  prefixIcon: const Icon(Icons.analytics),
+                  suffixText: 'mS/cm',
+                  border: const OutlineInputBorder(),
+                ),
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                validator: (value) {
+                  if (value != null && value.isNotEmpty) {
+                    final number = SafeParsers.parseUserDouble(value);
+                    if (number == null || number < 0) {
+                      return _t['invalid_number'];
+                    }
+                  }
+                  return null;
+                },
+              ),
+              const SizedBox(height: 16),
+
+              // Note
+              TextFormField(
+                controller: _noteController,
+                decoration: InputDecoration(
+                  labelText: '${_t['note']} (${_t['optional']})',
+                  hintText: _t['add_notes_here'],
+                  prefixIcon: const Icon(Icons.notes),
+                  border: const OutlineInputBorder(),
+                ),
+                maxLines: 3,
+              ),
+              const SizedBox(height: 24),
+
+              // Save Button
+              ElevatedButton.icon(
+                onPressed: _isSaving ? null : _save,
+                icon: _isSaving
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.save),
+                label: Text(_isSaving ? _t['saving'] : _t['save']),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: DT.info,
+                  padding: const EdgeInsets.symmetric(vertical: 16),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

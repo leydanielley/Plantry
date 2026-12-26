@@ -216,39 +216,39 @@ class AppDriver {
 
   // ── Scroll ─────────────────────────────────────────────────────────────────
 
+  Finder _scrollableAnchor(Type withinType) {
+    final scrollable = find.descendant(
+      of: find.byType(withinType),
+      matching: find.byType(Scrollable),
+    );
+    return scrollable.evaluate().isNotEmpty
+        ? scrollable.first
+        : find.byType(Scrollable).first;
+  }
+
   /// Scrollt bis `text` sichtbar ist.
   ///
   /// `withinType` engt den Scrollable-Anker ein (Default: `Form`). Auf Screens
   /// mit mehreren Scrollables (z.B. Dashboard mit SingleChildScrollView und
-  /// Form-ListView) muss explizit der richtige Anker gesetzt werden, sonst
+  /// Form-Scrollable) muss explizit der richtige Anker gesetzt werden, sonst
   /// trifft `find.byType(Scrollable).first` den falschen Container.
   Future<void> scrollToText(String text, {Type withinType = Form}) async {
-    final scrollable = find.descendant(
-      of: find.byType(withinType),
-      matching: find.byType(Scrollable),
+    await tester.scrollUntilVisible(
+      find.text(text),
+      200,
+      scrollable: _scrollableAnchor(withinType),
     );
-    final anchor = scrollable.evaluate().isNotEmpty
-        ? scrollable.first
-        : find.byType(Scrollable).first;
-    await tester.scrollUntilVisible(find.text(text), 200, scrollable: anchor);
     await settle();
   }
 
-  /// Scrollt bis zum Widget mit `Key('name')`. Nutzt denselben Form-Anker
+  /// Scrollt bis zum Widget mit `Key('name')`. Nutzt denselben Anker
   /// wie `scrollToText`, fällt auf den ersten Scrollable zurück wenn
   /// keiner gefunden wird.
   Future<void> scrollToKey(String name, {Type withinType = Form}) async {
-    final scrollable = find.descendant(
-      of: find.byType(withinType),
-      matching: find.byType(Scrollable),
-    );
-    final anchor = scrollable.evaluate().isNotEmpty
-        ? scrollable.first
-        : find.byType(Scrollable).first;
     await tester.scrollUntilVisible(
       find.byKey(Key(name)),
       200,
-      scrollable: anchor,
+      scrollable: _scrollableAnchor(withinType),
     );
     await settle();
   }

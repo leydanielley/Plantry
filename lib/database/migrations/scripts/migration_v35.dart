@@ -320,6 +320,92 @@ final Migration migrationV35 = Migration(
       }
     }
 
+    // Heal photos.image_path -> file_path if DB came from v14..v20
+    final photosColumns = await txn.rawQuery('PRAGMA table_info(photos)');
+    final photosColNames = photosColumns
+        .map((col) => col['name'] as String)
+        .toSet();
+    if (!photosColNames.contains('file_path') &&
+        photosColNames.contains('image_path')) {
+      AppLogger.info(
+        'Migration_v35',
+        '  Healing photos.image_path -> photos.file_path',
+      );
+      await txn.execute('DROP TABLE IF EXISTS photos_v35_new');
+      await txn.execute('''
+        CREATE TABLE photos_v35_new (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          log_id INTEGER NOT NULL,
+          file_path TEXT NOT NULL,
+          created_at TEXT DEFAULT (datetime('now')),
+          FOREIGN KEY (log_id) REFERENCES plant_logs(id) ON DELETE CASCADE
+        )
+      ''');
+      await txn.execute('''
+        INSERT INTO photos_v35_new (id, log_id, file_path, created_at)
+        SELECT id, log_id, image_path, COALESCE(created_at, datetime('now'))
+        FROM photos
+      ''');
+      await txn.execute('DROP TABLE photos');
+      await txn.execute('ALTER TABLE photos_v35_new RENAME TO photos');
+      await txn.execute(
+        'CREATE INDEX IF NOT EXISTS idx_photos_log ON photos(log_id)',
+      );
+      await txn.execute(
+        'CREATE INDEX IF NOT EXISTS idx_photos_log_lookup ON photos(log_id, created_at DESC)',
+      );
+    }
+
+    // Ensure all hardware columns exist before v36 rebuilds hardware
+    final hwColumns = await txn.rawQuery('PRAGMA table_info(hardware)');
+    final hwColNames = hwColumns.map((col) => col['name'] as String).toSet();
+    const requiredHwDefs = <String, String>{
+      'quantity': 'INTEGER DEFAULT 1',
+      'airflow': 'INTEGER',
+      'spectrum': 'TEXT',
+      'color_temperature': 'TEXT',
+      'dimmable': 'INTEGER',
+      'flange_size': 'TEXT',
+      'controllable': 'INTEGER',
+      'oscillating': 'INTEGER',
+      'diameter': 'INTEGER',
+      'cooling_power': 'INTEGER',
+      'heating_power': 'INTEGER',
+      'coverage': 'REAL',
+      'has_thermostat': 'INTEGER',
+      'humidification_rate': 'INTEGER',
+      'pump_rate': 'INTEGER',
+      'is_digital': 'INTEGER',
+      'program_count': 'INTEGER',
+      'dripper_count': 'INTEGER',
+      'capacity': 'INTEGER',
+      'material': 'TEXT',
+      'has_chiller': 'INTEGER',
+      'has_air_pump': 'INTEGER',
+      'filter_diameter': 'TEXT',
+      'filter_length': 'INTEGER',
+      'controller_type': 'TEXT',
+      'output_count': 'INTEGER',
+      'controller_functions': 'TEXT',
+      'specifications': 'TEXT',
+      'purchase_price': 'REAL',
+    };
+    for (final entry in requiredHwDefs.entries) {
+      if (!hwColNames.contains(entry.key)) {
+        try {
+          await txn.execute(
+            'ALTER TABLE hardware ADD COLUMN ${entry.key} ${entry.value}',
+          );
+          addedColumnsCount++;
+        } catch (e) {
+          AppLogger.warning(
+            'Migration_v35',
+            '  Could not add hardware.${entry.key}: $e',
+          );
+        }
+      }
+    }
+
     AppLogger.info(
       'Migration_v35',
       '  ✅ Added $addedColumnsCount missing columns',

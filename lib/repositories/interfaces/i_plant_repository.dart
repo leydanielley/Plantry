@@ -11,7 +11,7 @@ abstract class IPlantRepository {
   Future<List<Plant>> findByGrow(
     int growId,
   ); // ✅ FIX: Added missing method for provider
-  Future<Plant> save(Plant plant);
+  Future<Plant> save(Plant plant, {bool allowLogDeletion = false});
   Future<int> delete(int id);
   Future<int> archive(int id);
   Future<int> update(Plant plant);

@@ -1580,6 +1580,26 @@ class AppTranslations {
           'Einige ausgewählte Dünger existieren bereits in der Datenbank.',
       'dbf_duplicate_skip': 'Überspringen',
       'dbf_duplicate_replace': 'Ersetzen',
+
+      // Harvest Reopen Flow (Issue #19) & Hardening i18n
+      'harvest_reopen_action': 'Curing wieder öffnen',
+      'harvest_reopen_title': 'Curing wieder öffnen?',
+      'harvest_reopen_message':
+          'Das Curing-Enddatum wird zurückgesetzt, damit das Curing fortgesetzt werden kann.',
+      'harvest_reopen_reason_label': 'Grund (optional)',
+      'harvest_reopen_reason_hint': 'z.B. Restfeuchte noch zu hoch',
+      'harvest_reopen_confirm': 'Wieder öffnen',
+      'harvest_reopen_success': 'Curing wieder geöffnet',
+      'harvest_wet_weight_invalid': 'Nassgewicht muss eine positive Zahl sein',
+      'settings_type_delete_hint': 'Tippe DELETE zum Bestätigen',
+      'settings_irreversible_backup':
+          'Diese Aktion ist unwiderruflich. Ein Backup wird vorher automatisch erstellt.',
+      'settings_backup_saved': 'Backup gespeichert',
+      'settings_open': 'Öffnen',
+      'settings_reset_failed':
+          'Reset fehlgeschlagen. Backup bleibt erhalten unter: {path}',
+      'settings_reset_done': 'Daten gelöscht. Backup gesichert unter:\n{path}',
+      'settings_reset_complete_title': 'Reset abgeschlossen',
     },
 
     // ENGLISH
@@ -3140,6 +3160,25 @@ class AppTranslations {
       'dbf_duplicate_replace': 'Replace existing',
       'dbf_import_error_loading': 'Error loading file',
       'dbf_import_error_importing': 'Error importing',
+
+      // Harvest Reopen Flow (Issue #19) & Hardening i18n
+      'harvest_reopen_action': 'Reopen Curing',
+      'harvest_reopen_title': 'Reopen curing?',
+      'harvest_reopen_message':
+          'The curing end date will be cleared so curing can continue.',
+      'harvest_reopen_reason_label': 'Reason (optional)',
+      'harvest_reopen_reason_hint': 'e.g. Moisture still too high',
+      'harvest_reopen_confirm': 'Reopen',
+      'harvest_reopen_success': 'Curing reopened',
+      'harvest_wet_weight_invalid': 'Wet weight must be a positive number',
+      'settings_type_delete_hint': 'Type DELETE to confirm',
+      'settings_irreversible_backup':
+          'This action cannot be undone. A backup will be created first.',
+      'settings_backup_saved': 'Backup saved',
+      'settings_open': 'Open',
+      'settings_reset_failed': 'Reset failed. Backup preserved at: {path}',
+      'settings_reset_done': 'Data deleted. Backup saved at:\n{path}',
+      'settings_reset_complete_title': 'Reset complete',
     },
   };
 

@@ -97,10 +97,25 @@ class HarvestRepository
             whereArgs: [id],
           );
 
-          // Step 3: Reset plant to BLOOM phase
+          // Step 3: Reset plant to BLOOM phase, clearing stale harvest_date
+          final plantRows = await txn.query(
+            'plants',
+            columns: ['bloom_date'],
+            where: 'id = ?',
+            whereArgs: [plantId],
+            limit: 1,
+          );
+          final bloomDate = plantRows.isNotEmpty
+              ? plantRows.first['bloom_date'] as String?
+              : null;
+
           await txn.update(
             'plants',
-            {'phase': 'BLOOM'},
+            {
+              'phase': 'BLOOM',
+              'harvest_date': null,
+              if (bloomDate != null) 'phase_start_date': bloomDate,
+            },
             where: 'id = ?',
             whereArgs: [plantId],
           );
