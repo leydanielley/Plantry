@@ -15,6 +15,8 @@ import 'package:growlog_app/utils/update_cleanup.dart';
 import 'package:growlog_app/utils/auto_recovery_helper.dart';
 import 'package:growlog_app/utils/backup_progress_notifier.dart';
 import 'package:growlog_app/screens/manual_recovery_screen.dart';
+import 'package:growlog_app/di/service_locator.dart';
+import 'package:growlog_app/services/interfaces/i_log_service.dart';
 import 'package:growlog_app/theme/design_tokens.dart';
 import 'package:growlog_app/utils/translations.dart';
 
@@ -154,11 +156,12 @@ class _SplashScreenState extends State<SplashScreen> {
         });
       }
 
-      // Bounded retry: try up to 3 times with a 30-second per-attempt timeout
-      // before giving up. This replaces the single 10-minute wait that could
-      // leave the user staring at a spinner for the full duration on a stuck DB.
-      const maxRetries = 3;
-      const perAttemptTimeout = Duration(seconds: 30);
+      // Bounded retry: use a generous timeout during app/schema upgrades so active
+      // migrations are never interrupted prematurely, and 30s on normal launches.
+      final maxRetries = updateInfo.isUpdate ? 1 : 3;
+      final perAttemptTimeout = updateInfo.isUpdate
+          ? const Duration(minutes: 10)
+          : const Duration(seconds: 30);
       Database? db;
       for (int attempt = 1; attempt <= maxRetries; attempt++) {
         try {
@@ -176,6 +179,14 @@ class _SplashScreenState extends State<SplashScreen> {
           );
           break; // success
         } on TimeoutException {
+          if (DatabaseHelper.isInitializing) {
+            AppLogger.info(
+              'SplashScreen',
+              'Database initialization/migration still running — awaiting completion...',
+            );
+            db = await DatabaseHelper.instance.database;
+            break;
+          }
           if (attempt == maxRetries) {
             AppLogger.error(
               'SplashScreen',
@@ -196,7 +207,8 @@ class _SplashScreenState extends State<SplashScreen> {
         }
       }
       // db is non-null here because we rethrow on the last failed attempt.
-      final dbPath = db!.path;
+      final openedDb = db!;
+      final dbPath = openedDb.path;
 
       if (kDebugMode) {
         AppLogger.info('SplashScreen', '✅ Database initialized: $dbPath');
@@ -204,6 +216,10 @@ class _SplashScreenState extends State<SplashScreen> {
           'SplashScreen',
           '⏱️  Initialization took: ${stopwatch.elapsedMilliseconds}ms',
         );
+      }
+
+      if (isRegistered<ILogService>()) {
+        unawaited(getIt<ILogService>().cleanStalePhotoStaging());
       }
 
       // Mark successful initialization
@@ -215,7 +231,7 @@ class _SplashScreenState extends State<SplashScreen> {
         });
       }
 
-      final recoveryNeeded = await _checkAutoRecovery(db!);
+      final recoveryNeeded = await _checkAutoRecovery(openedDb);
       if (recoveryNeeded) {
         // Recovery was performed, data should be restored
         if (kDebugMode) {

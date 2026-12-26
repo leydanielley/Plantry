@@ -49,6 +49,14 @@ class LogProvider with ChangeNotifier {
   /// ✅ CRITICAL FIX: Lock to prevent concurrent state modifications
   final _saveLock = Lock();
 
+  int _logsLoadGen = 0;
+  int _detailsLoadGen = 0;
+  int _logLoadGen = 0;
+  int _recentLoadGen = 0;
+  int? _detailsPlantId;
+  int? _recentLimit;
+  String? _lastError;
+
   /// Logs for a specific plant
   AsyncValue<List<PlantLog>> _logsForPlant = const Loading();
 
@@ -74,6 +82,7 @@ class LogProvider with ChangeNotifier {
   AsyncValue<List<Map<String, dynamic>>> get logsWithDetails =>
       _logsWithDetails;
   int? get currentPlantId => _currentPlantId;
+  String? get lastError => _lastError;
 
   // ═══════════════════════════════════════════
   // ACTIONS
@@ -102,6 +111,7 @@ class LogProvider with ChangeNotifier {
     int? limit,
     int? offset,
   }) async {
+    final gen = ++_logsLoadGen;
     _currentPlantId = plantId;
     _logsForPlant = const Loading();
     _safeNotifyListeners();
@@ -112,12 +122,19 @@ class LogProvider with ChangeNotifier {
         limit: limit,
         offset: offset,
       );
+      if (gen != _logsLoadGen) {
+        return;
+      }
       _logsForPlant = Success(logs);
       AppLogger.info(
         'LogProvider',
         'Loaded ${logs.length} logs for plant $plantId',
       );
     } catch (e, stack) {
+      if (gen != _logsLoadGen) {
+        return;
+      }
+      _lastError = e.toString();
       _logsForPlant = Error('Failed to load logs', e, stack);
       AppLogger.error('LogProvider', 'Failed to load logs', e, stack);
     }
@@ -128,17 +145,26 @@ class LogProvider with ChangeNotifier {
   Future<void> loadLogsWithDetails(int plantId) async {
     AppLogger.debug('LogProvider', 'Loading logs with details', plantId);
 
+    final gen = ++_detailsLoadGen;
+    _detailsPlantId = plantId;
     _logsWithDetails = const Loading();
     _safeNotifyListeners();
 
     try {
       final logs = await _repository.getLogsWithDetails(plantId);
+      if (gen != _detailsLoadGen) {
+        return;
+      }
       _logsWithDetails = Success(logs);
       AppLogger.info(
         'LogProvider',
         'Loaded ${logs.length} logs with details for plant $plantId',
       );
     } catch (e, stack) {
+      if (gen != _detailsLoadGen) {
+        return;
+      }
+      _lastError = e.toString();
       _logsWithDetails = Error('Failed to load logs with details', e, stack);
       AppLogger.error(
         'LogProvider',
@@ -155,11 +181,15 @@ class LogProvider with ChangeNotifier {
   Future<void> loadLog(int id) async {
     AppLogger.debug('LogProvider', 'Loading log', id);
 
+    final gen = ++_logLoadGen;
     _currentLog = const Loading();
     _safeNotifyListeners();
 
     try {
       final log = await _repository.findById(id);
+      if (gen != _logLoadGen) {
+        return;
+      }
       if (log == null) {
         _currentLog = Error('Log not found with ID: $id');
       } else {
@@ -167,6 +197,10 @@ class LogProvider with ChangeNotifier {
         AppLogger.info('LogProvider', 'Loaded log', 'day=${log.dayNumber}');
       }
     } catch (e, stack) {
+      if (gen != _logLoadGen) {
+        return;
+      }
+      _lastError = e.toString();
       _currentLog = Error('Failed to load log', e, stack);
       AppLogger.error('LogProvider', 'Failed to load log', e, stack);
     }
@@ -178,14 +212,23 @@ class LogProvider with ChangeNotifier {
   Future<void> loadRecentActivity({int limit = 20}) async {
     AppLogger.debug('LogProvider', 'Loading recent activity', 'limit=$limit');
 
+    final gen = ++_recentLoadGen;
+    _recentLimit = limit;
     _recentActivity = const Loading();
     _safeNotifyListeners();
 
     try {
       final logs = await _repository.getRecentActivity(limit: limit);
+      if (gen != _recentLoadGen) {
+        return;
+      }
       _recentActivity = Success(logs);
       AppLogger.info('LogProvider', 'Loaded ${logs.length} recent activities');
     } catch (e, stack) {
+      if (gen != _recentLoadGen) {
+        return;
+      }
+      _lastError = e.toString();
       _recentActivity = Error('Failed to load recent activity', e, stack);
       AppLogger.error(
         'LogProvider',
@@ -198,12 +241,24 @@ class LogProvider with ChangeNotifier {
     _safeNotifyListeners();
   }
 
+  Future<void> _refreshSecondaryCaches({Set<int>? affectedPlantIds}) async {
+    if (_detailsPlantId != null &&
+        (affectedPlantIds == null ||
+            affectedPlantIds.contains(_detailsPlantId))) {
+      await loadLogsWithDetails(_detailsPlantId!);
+    }
+    if (_recentLimit != null) {
+      await loadRecentActivity(limit: _recentLimit!);
+    }
+  }
+
   /// Save a log (create or update)
   /// ✅ CRITICAL FIX: Wrapped in Lock to prevent concurrent save race conditions
   Future<bool> saveLog(PlantLog log) async {
     AppLogger.debug('LogProvider', 'Saving log', 'day=${log.dayNumber}');
 
     return await _saveLock.synchronized(() async {
+      _lastError = null;
       try {
         final savedLog = await _repository.save(log);
 
@@ -219,10 +274,12 @@ class LogProvider with ChangeNotifier {
         if (_currentPlantId == log.plantId) {
           await _loadLogsForPlantUnlocked(_currentPlantId!);
         }
+        await _refreshSecondaryCaches(affectedPlantIds: {log.plantId});
 
         AppLogger.info('LogProvider', '✅ Log saved', 'id=${savedLog.id}');
         return true;
       } catch (e, stack) {
+        _lastError = e.toString();
         AppLogger.error('LogProvider', 'Failed to save log', e, stack);
         return false;
       }
@@ -239,19 +296,23 @@ class LogProvider with ChangeNotifier {
     );
 
     return await _saveLock.synchronized(() async {
+      _lastError = null;
       try {
         final ids = await _repository.saveBatch(logs);
+        final affectedPlantIds = logs.map((l) => l.plantId).toSet();
 
         // Reload if any log belongs to current plant.
         // Use unlocked variant — we already hold _saveLock here.
         if (_currentPlantId != null &&
-            logs.any((log) => log.plantId == _currentPlantId)) {
+            affectedPlantIds.contains(_currentPlantId)) {
           await _loadLogsForPlantUnlocked(_currentPlantId!);
         }
+        await _refreshSecondaryCaches(affectedPlantIds: affectedPlantIds);
 
         AppLogger.info('LogProvider', '✅ Batch saved', '${ids.length} logs');
         return true;
       } catch (e, stack) {
+        _lastError = e.toString();
         AppLogger.error('LogProvider', 'Failed to save batch', e, stack);
         return false;
       }
@@ -264,6 +325,7 @@ class LogProvider with ChangeNotifier {
     AppLogger.debug('LogProvider', 'Deleting log', id);
 
     return await _saveLock.synchronized(() async {
+      _lastError = null;
       try {
         await _repository.delete(id);
 
@@ -279,10 +341,14 @@ class LogProvider with ChangeNotifier {
         if (plantId != null && _currentPlantId == plantId) {
           await _loadLogsForPlantUnlocked(plantId);
         }
+        await _refreshSecondaryCaches(
+          affectedPlantIds: plantId != null ? {plantId} : null,
+        );
 
         AppLogger.info('LogProvider', '✅ Log deleted', id);
         return true;
       } catch (e, stack) {
+        _lastError = e.toString();
         AppLogger.error('LogProvider', 'Failed to delete log', e, stack);
         return false;
       }
@@ -299,14 +365,24 @@ class LogProvider with ChangeNotifier {
     );
 
     return await _saveLock.synchronized(() async {
+      _lastError = null;
       try {
         await _repository.deleteBatch(logIds);
+
+        if (_currentLog case Success(:final data)) {
+          if (data.id != null && logIds.contains(data.id)) {
+            _currentLog = const Loading();
+          }
+        }
 
         // Reload if we know the plant ID.
         // Use unlocked variant — we already hold _saveLock here.
         if (plantId != null && _currentPlantId == plantId) {
           await _loadLogsForPlantUnlocked(plantId);
         }
+        await _refreshSecondaryCaches(
+          affectedPlantIds: plantId != null ? {plantId} : null,
+        );
 
         AppLogger.info(
           'LogProvider',
@@ -315,6 +391,7 @@ class LogProvider with ChangeNotifier {
         );
         return true;
       } catch (e, stack) {
+        _lastError = e.toString();
         AppLogger.error('LogProvider', 'Failed to delete batch', e, stack);
         return false;
       }
@@ -361,6 +438,9 @@ class LogProvider with ChangeNotifier {
       );
       await loadLogsForPlant(_currentPlantId!);
     }
+    await _refreshSecondaryCaches(
+      affectedPlantIds: _currentPlantId != null ? {_currentPlantId!} : null,
+    );
   }
 
   /// Clear current log selection
@@ -376,6 +456,8 @@ class LogProvider with ChangeNotifier {
     _recentActivity = const Loading();
     _logsWithDetails = const Loading();
     _currentPlantId = null;
+    _detailsPlantId = null;
+    _recentLimit = null;
     _safeNotifyListeners();
   }
 

@@ -99,87 +99,90 @@ class _EditRoomScreenState extends State<EditRoomScreen> {
           ? const Center(child: CircularProgressIndicator(color: DT.accent))
           : Form(
               key: _formKey,
-              child: ListView(
+              child: SingleChildScrollView(
                 padding: const EdgeInsets.all(16),
-                children: [
-                  PlantryFormField(
-                    controller: _nameController,
-                    label: _t['add_room_name_label'],
-                    validator: (v) =>
-                        v!.isEmpty ? _t['error_field_required'] : null,
-                  ),
-                  const SizedBox(height: 16),
-                  PlantryFormField(
-                    controller: _descController,
-                    label: _t['add_room_description_label'],
-                    maxLines: 2,
-                  ),
-                  const SizedBox(height: 24),
-
-                  _section(_t['room_section_setup']),
-                  _dropdown<GrowType>(
-                    _t['room_label_environment'],
-                    _growType ?? GrowType.indoor,
-                    GrowType.values,
-                    (v) => setState(() => _growType = v),
-                  ),
-                  const SizedBox(height: 16),
-                  _dropdown<WateringSystem>(
-                    _t['room_label_watering'],
-                    _wateringSystem ?? WateringSystem.manual,
-                    WateringSystem.values,
-                    (v) => setState(() => _wateringSystem = v),
-                  ),
-                  const SizedBox(height: 16),
-                  if (_wateringSystem == WateringSystem.rdwc) ...[
-                    _rdwcDropdown(),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    PlantryFormField(
+                      controller: _nameController,
+                      label: _t['add_room_name_label'],
+                      validator: (v) =>
+                          v!.isEmpty ? _t['error_field_required'] : null,
+                    ),
                     const SizedBox(height: 16),
-                  ],
+                    PlantryFormField(
+                      controller: _descController,
+                      label: _t['add_room_description_label'],
+                      maxLines: 2,
+                    ),
+                    const SizedBox(height: 24),
 
-                  _section(_t['room_section_dimensions']),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: PlantryFormField(
-                          controller: _widthController,
-                          label: _t['room_label_width'],
-                          keyboardType: TextInputType.number,
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: PlantryFormField(
-                          controller: _depthController,
-                          label: _t['room_label_depth'],
-                          keyboardType: TextInputType.number,
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: PlantryFormField(
-                          controller: _heightController,
-                          label: _t['room_label_height'],
-                          keyboardType: TextInputType.number,
-                        ),
-                      ),
+                    _section(_t['room_section_setup']),
+                    _dropdown<GrowType>(
+                      _t['room_label_environment'],
+                      _growType ?? GrowType.indoor,
+                      GrowType.values,
+                      (v) => setState(() => _growType = v),
+                    ),
+                    const SizedBox(height: 16),
+                    _dropdown<WateringSystem>(
+                      _t['room_label_watering'],
+                      _wateringSystem ?? WateringSystem.manual,
+                      WateringSystem.values,
+                      (v) => setState(() => _wateringSystem = v),
+                    ),
+                    const SizedBox(height: 16),
+                    if (_wateringSystem == WateringSystem.rdwc) ...[
+                      _rdwcDropdown(),
+                      const SizedBox(height: 16),
                     ],
-                  ),
-                  const SizedBox(height: 16),
-                  PlantryFormField(
-                    controller: _wattsController,
-                    label: _t['light_watts'],
-                    hint: _t['room_hint_watts'],
-                    keyboardType: TextInputType.number,
-                  ),
-                  const SizedBox(height: 32),
 
-                  PlantryButton(
-                    label: _t['save_changes'],
-                    onPressed: _save,
-                    fullWidth: true,
-                  ),
-                  const SizedBox(height: 40),
-                ],
+                    _section(_t['room_section_dimensions']),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: PlantryFormField(
+                            controller: _widthController,
+                            label: _t['room_label_width'],
+                            keyboardType: TextInputType.number,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: PlantryFormField(
+                            controller: _depthController,
+                            label: _t['room_label_depth'],
+                            keyboardType: TextInputType.number,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: PlantryFormField(
+                            controller: _heightController,
+                            label: _t['room_label_height'],
+                            keyboardType: TextInputType.number,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+                    PlantryFormField(
+                      controller: _wattsController,
+                      label: _t['light_watts'],
+                      hint: _t['room_hint_watts'],
+                      keyboardType: TextInputType.number,
+                    ),
+                    const SizedBox(height: 32),
+
+                    PlantryButton(
+                      label: _t['save_changes'],
+                      onPressed: _save,
+                      fullWidth: true,
+                    ),
+                    const SizedBox(height: 40),
+                  ],
+                ),
               ),
             ),
     );

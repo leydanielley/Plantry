@@ -235,228 +235,237 @@ class _RdwcRecipeFormScreenState extends State<RdwcRecipeFormScreen> {
       title: widget.recipe == null ? _t['create_recipe'] : _t['edit_recipe'],
       body: Form(
         key: _formKey,
-        child: ListView(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.all(16),
-          children: [
-            // Info Card
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: DT.secondary.withValues(alpha: 0.08),
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: DT.secondary.withValues(alpha: 0.3)),
-              ),
-              child: Row(
-                children: [
-                  const Icon(Icons.info_outline, size: 16, color: DT.secondary),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      _t['recipe_info_hint'],
-                      style: const TextStyle(
-                        fontSize: 12,
-                        color: DT.textPrimary,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // Info Card
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: DT.secondary.withValues(alpha: 0.08),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: DT.secondary.withValues(alpha: 0.3),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.info_outline,
+                      size: 16,
+                      color: DT.secondary,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        _t['recipe_info_hint'],
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: DT.textPrimary,
+                        ),
                       ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 24),
+
+              // Basic Info
+              Text(
+                _t['basic_info'],
+                style: Theme.of(
+                  context,
+                ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: _nameController,
+                decoration: InputDecoration(
+                  labelText: _t['recipe_name'],
+                  hintText: _t['recipe_name_hint'],
+                  prefixIcon: const Icon(Icons.science),
+                  border: const OutlineInputBorder(),
+                ),
+                validator: (value) {
+                  if (value == null || value.trim().isEmpty) {
+                    return _t['recipe_name_required'];
+                  }
+                  return null;
+                },
+              ),
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: _descriptionController,
+                decoration: InputDecoration(
+                  labelText: _t['description'],
+                  hintText: _t['recipe_description_hint'],
+                  prefixIcon: const Icon(Icons.notes),
+                  border: const OutlineInputBorder(),
+                ),
+                maxLines: 2,
+              ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<PlantPhase?>(
+                initialValue: _selectedPhase,
+                decoration: InputDecoration(
+                  labelText: _t['recipe_phase'],
+                  prefixIcon: const Icon(Icons.eco),
+                  border: const OutlineInputBorder(),
+                ),
+                items: [
+                  DropdownMenuItem<PlantPhase?>(
+                    value: null,
+                    child: Text(_t['recipe_phase_any']),
+                  ),
+                  ...PlantPhase.values
+                      .where(
+                        (p) =>
+                            p != PlantPhase.archived && p != PlantPhase.unknown,
+                      )
+                      .map(
+                        (p) => DropdownMenuItem<PlantPhase?>(
+                          value: p,
+                          child: Text(p.displayName),
+                        ),
+                      ),
+                ],
+                onChanged: (value) {
+                  setState(() => _selectedPhase = value);
+                },
+              ),
+              const SizedBox(height: 24),
+
+              // Target Values
+              Text(
+                _t['target_values'],
+                style: Theme.of(
+                  context,
+                ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextFormField(
+                      controller: _targetEcController,
+                      decoration: InputDecoration(
+                        labelText: _t['target_ec'],
+                        hintText: _t['target_ec_hint'],
+                        prefixIcon: const Icon(Icons.analytics),
+                        suffixText: 'mS/cm',
+                        border: const OutlineInputBorder(),
+                      ),
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      validator: (value) {
+                        if (value != null && value.isNotEmpty) {
+                          final number = SafeParsers.parseUserDouble(value);
+                          if (number == null || number < 0) {
+                            return _t['invalid_number'];
+                          }
+                        }
+                        return null;
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: TextFormField(
+                      controller: _targetPhController,
+                      decoration: InputDecoration(
+                        labelText: _t['target_ph'],
+                        hintText: _t['target_ph_hint'],
+                        prefixIcon: const Icon(Icons.water_drop),
+                        border: const OutlineInputBorder(),
+                      ),
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      validator: (value) {
+                        if (value != null && value.isNotEmpty) {
+                          final number = SafeParsers.parseUserDouble(value);
+                          if (number == null || number < 0 || number > 14) {
+                            return _t['invalid_ph'];
+                          }
+                        }
+                        return null;
+                      },
                     ),
                   ),
                 ],
               ),
-            ),
-            const SizedBox(height: 24),
+              const SizedBox(height: 24),
 
-            // Basic Info
-            Text(
-              _t['basic_info'],
-              style: Theme.of(
-                context,
-              ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 12),
-            TextFormField(
-              controller: _nameController,
-              decoration: InputDecoration(
-                labelText: _t['recipe_name'],
-                hintText: _t['recipe_name_hint'],
-                prefixIcon: const Icon(Icons.science),
-                border: const OutlineInputBorder(),
-              ),
-              validator: (value) {
-                if (value == null || value.trim().isEmpty) {
-                  return _t['recipe_name_required'];
-                }
-                return null;
-              },
-            ),
-            const SizedBox(height: 12),
-            TextFormField(
-              controller: _descriptionController,
-              decoration: InputDecoration(
-                labelText: _t['description'],
-                hintText: _t['recipe_description_hint'],
-                prefixIcon: const Icon(Icons.notes),
-                border: const OutlineInputBorder(),
-              ),
-              maxLines: 2,
-            ),
-            const SizedBox(height: 12),
-            DropdownButtonFormField<PlantPhase?>(
-              initialValue: _selectedPhase,
-              decoration: InputDecoration(
-                labelText: _t['recipe_phase'],
-                prefixIcon: const Icon(Icons.eco),
-                border: const OutlineInputBorder(),
-              ),
-              items: [
-                DropdownMenuItem<PlantPhase?>(
-                  value: null,
-                  child: Text(_t['recipe_phase_any']),
-                ),
-                ...PlantPhase.values
-                    .where(
-                      (p) =>
-                          p != PlantPhase.archived && p != PlantPhase.unknown,
-                    )
-                    .map(
-                      (p) => DropdownMenuItem<PlantPhase?>(
-                        value: p,
-                        child: Text(p.displayName),
+              // Fertilizers Section
+              Row(
+                children: [
+                  Text(
+                    _t['fertilizers'],
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  if (_addedFertilizers.isEmpty)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: DT.error.withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: Text(
+                        _t['required'],
+                        style: const TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.bold,
+                          color: DT.error,
+                        ),
                       ),
                     ),
-              ],
-              onChanged: (value) {
-                setState(() => _selectedPhase = value);
-              },
-            ),
-            const SizedBox(height: 24),
-
-            // Target Values
-            Text(
-              _t['target_values'],
-              style: Theme.of(
-                context,
-              ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: TextFormField(
-                    controller: _targetEcController,
-                    decoration: InputDecoration(
-                      labelText: _t['target_ec'],
-                      hintText: _t['target_ec_hint'],
-                      prefixIcon: const Icon(Icons.analytics),
-                      suffixText: 'mS/cm',
-                      border: const OutlineInputBorder(),
-                    ),
-                    keyboardType: const TextInputType.numberWithOptions(
-                      decimal: true,
-                    ),
-                    validator: (value) {
-                      if (value != null && value.isNotEmpty) {
-                        final number = SafeParsers.parseUserDouble(value);
-                        if (number == null || number < 0) {
-                          return _t['invalid_number'];
-                        }
-                      }
-                      return null;
-                    },
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: TextFormField(
-                    controller: _targetPhController,
-                    decoration: InputDecoration(
-                      labelText: _t['target_ph'],
-                      hintText: _t['target_ph_hint'],
-                      prefixIcon: const Icon(Icons.water_drop),
-                      border: const OutlineInputBorder(),
-                    ),
-                    keyboardType: const TextInputType.numberWithOptions(
-                      decimal: true,
-                    ),
-                    validator: (value) {
-                      if (value != null && value.isNotEmpty) {
-                        final number = SafeParsers.parseUserDouble(value);
-                        if (number == null || number < 0 || number > 14) {
-                          return _t['invalid_ph'];
-                        }
-                      }
-                      return null;
-                    },
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 24),
-
-            // Fertilizers Section
-            Row(
-              children: [
-                Text(
-                  _t['fertilizers'],
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                if (_addedFertilizers.isEmpty)
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 6,
-                      vertical: 2,
-                    ),
-                    decoration: BoxDecoration(
-                      color: DT.error.withValues(alpha: 0.08),
-                      borderRadius: BorderRadius.circular(4),
-                    ),
-                    child: Text(
-                      _t['required'],
-                      style: const TextStyle(
-                        fontSize: 10,
-                        fontWeight: FontWeight.bold,
-                        color: DT.error,
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 12),
-
-            // Added Fertilizers List
-            ..._addedFertilizers.asMap().entries.map((entry) {
-              final index = entry.key;
-              final fertEntry = entry.value;
-              return _buildFertilizerCard(fertEntry, index);
-            }),
-
-            // Add Fertilizer Button
-            if (_availableFertilizers.isNotEmpty)
-              OutlinedButton.icon(
-                onPressed: _showAddFertilizerDialog,
-                icon: const Icon(Icons.add_circle_outline),
-                label: Text(_t['add_fertilizer']),
+                ],
               ),
+              const SizedBox(height: 12),
 
-            const SizedBox(height: 24),
+              // Added Fertilizers List
+              ..._addedFertilizers.asMap().entries.map((entry) {
+                final index = entry.key;
+                final fertEntry = entry.value;
+                return _buildFertilizerCard(fertEntry, index);
+              }),
 
-            // Save Button
-            ElevatedButton.icon(
-              onPressed: _isSaving ? null : _save,
-              icon: _isSaving
-                  ? const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.save),
-              label: Text(_isSaving ? _t['saving'] : _t['save']),
-              style: ElevatedButton.styleFrom(
-                padding: const EdgeInsets.symmetric(vertical: 16),
+              // Add Fertilizer Button
+              if (_availableFertilizers.isNotEmpty)
+                OutlinedButton.icon(
+                  onPressed: _showAddFertilizerDialog,
+                  icon: const Icon(Icons.add_circle_outline),
+                  label: Text(_t['add_fertilizer']),
+                ),
+
+              const SizedBox(height: 24),
+
+              // Save Button
+              ElevatedButton.icon(
+                onPressed: _isSaving ? null : _save,
+                icon: _isSaving
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.save),
+                label: Text(_isSaving ? _t['saving'] : _t['save']),
+                style: ElevatedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(vertical: 16),
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

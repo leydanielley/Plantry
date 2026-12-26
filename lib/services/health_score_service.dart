@@ -5,6 +5,7 @@
 import 'dart:math';
 
 import 'package:growlog_app/models/plant.dart';
+import 'package:growlog_app/models/plant_log.dart';
 import 'package:growlog_app/models/health_score.dart';
 import 'package:growlog_app/models/enums.dart'; // For PlantPhase
 import 'package:growlog_app/repositories/interfaces/i_plant_log_repository.dart';
@@ -31,9 +32,12 @@ class HealthScoreService implements IHealthScoreService {
       final warnings = <String>[];
       final recommendations = <String>[];
 
+      // Single DB fetch for all log-based factors (eliminates 4x redundant queries)
+      final allLogs = await _logRepo.findByPlant(plant.id!);
+
       // Factor 1: Watering Regularity (30%) - Phase-specific
-      final wateringScore = await _calculateWateringScore(
-        plant.id!,
+      final wateringScore = _calculateWateringScore(
+        allLogs,
         plant.phase,
         warnings,
         recommendations,
@@ -41,16 +45,12 @@ class HealthScoreService implements IHealthScoreService {
       factors['watering'] = wateringScore;
 
       // Factor 2: pH Stability (25%)
-      final phScore = await _calculatePhScore(
-        plant.id!,
-        warnings,
-        recommendations,
-      );
+      final phScore = _calculatePhScore(allLogs, warnings, recommendations);
       factors['ph_stability'] = phScore;
 
       // Factor 3: EC/Nutrient Trends (20%) - Phase-specific
-      final ecScore = await _calculateEcScore(
-        plant.id!,
+      final ecScore = _calculateEcScore(
+        allLogs,
         plant.phase,
         warnings,
         recommendations,
@@ -66,15 +66,14 @@ class HealthScoreService implements IHealthScoreService {
       factors['documentation'] = photoScore;
 
       // Factor 5: Log Activity (10%)
-      final activityScore = await _calculateActivityScore(
-        plant.id!,
+      final activityScore = _calculateActivityScore(
+        allLogs,
         warnings,
         recommendations,
       );
       factors['activity'] = activityScore;
 
       // Calculate weighted total score
-      // ✅ AUDIT FIX: Magic numbers extracted to HealthScoreConfig
       final totalScore =
           ((wateringScore * HealthScoreConfig.wateringWeight) +
                   (phScore * HealthScoreConfig.phStabilityWeight) +
@@ -111,14 +110,10 @@ class HealthScoreService implements IHealthScoreService {
   // PHASE-SPECIFIC THRESHOLDS
   // ============================================================
 
-  /// Get phase-specific watering interval thresholds (in days)
-  /// ✅ AUDIT FIX: Magic numbers extracted to HealthScoreConfig
   Map<String, int> _getWateringThresholds(PlantPhase phase) {
     return HealthScoreConfig.getWateringThresholds(phase);
   }
 
-  /// Get phase-specific EC/PPM acceptable ranges
-  /// ✅ AUDIT FIX: Magic numbers extracted to HealthScoreConfig
   Map<String, double> _getEcThresholds(PlantPhase phase) {
     return HealthScoreConfig.getEcThresholds(phase);
   }
@@ -128,68 +123,30 @@ class HealthScoreService implements IHealthScoreService {
   // ============================================================
 
   /// Factor 1: Watering Regularity (30%) - Phase-specific thresholds
-  Future<double> _calculateWateringScore(
-    int plantId,
+  double _calculateWateringScore(
+    List<PlantLog> logs,
     PlantPhase phase,
     List<String> warnings,
     List<String> recommendations,
-  ) async {
+  ) {
     try {
-      final logs = await _logRepo.findByPlant(plantId);
       final waterLogs = logs
           .where((l) => l.waterAmount != null && l.waterAmount! > 0)
           .toList();
 
-      // ✅ AUDIT FIX: Magic numbers extracted to HealthScoreConfig
       if (waterLogs.isEmpty) {
         warnings.add('Noch keine Bewässerungseinträge');
         recommendations.add('Beginne mit regelmäßigem Gießen');
         return HealthScoreConfig.noWateringLogsScore;
       }
 
-      if (waterLogs.length == 1) {
-        return HealthScoreConfig.singleWateringLogScore; // Has at least one log
-      }
-
-      // Check regularity (intervals between watering)
       waterLogs.sort((a, b) => a.logDate.compareTo(b.logDate));
-      final intervals = <int>[];
 
-      for (int i = 1; i < waterLogs.length; i++) {
-        final daysDiff = waterLogs[i].logDate
-            .difference(waterLogs[i - 1].logDate)
-            .inDays;
-        intervals.add(daysDiff);
-      }
-
-      // ✅ FIX: Prevent crash if intervals is empty
-      // ✅ AUDIT FIX: Magic numbers extracted to HealthScoreConfig
-      if (intervals.isEmpty) return HealthScoreConfig.singleWateringLogScore;
-
-      // Calculate standard deviation (measure of consistency)
-      // Additional safety check to prevent reduce() crash
-      if (intervals.length == 1) {
-        // With only one interval, there's no variance to calculate
-        final thresholds = _getWateringThresholds(phase);
-        final warningDays = thresholds['warning']!;
-        if (intervals.first <= warningDays) return 90.0;
-        return HealthScoreConfig.insufficientPhDataScore;
-      }
-
-      final mean = intervals.reduce((a, b) => a + b) / intervals.length;
-      final variance =
-          intervals
-              .map((i) => (i - mean) * (i - mean))
-              .reduce((a, b) => a + b) /
-          intervals.length;
-      final stdDev = variance.isNaN ? 0.0 : sqrt(variance);
-
-      // Get phase-specific thresholds
       final thresholds = _getWateringThresholds(phase);
       final warningDays = thresholds['warning']!;
       final criticalDays = thresholds['critical']!;
 
-      // Check last watering
+      // Always evaluate recency even when only 1 or 2 watering logs exist!
       final daysSinceLastWater = DateTime.now()
           .difference(waterLogs.last.logDate)
           .inDays;
@@ -201,18 +158,41 @@ class HealthScoreService implements IHealthScoreService {
         recommendations.add('Prüfe, ob die Pflanze Wasser braucht');
       }
 
-      // Score based on regularity and recency
-      // ✅ AUDIT FIX: Magic numbers extracted to HealthScoreConfig
-      double score = HealthScoreConfig.baseScore;
+      double score;
+      if (waterLogs.length == 1) {
+        score = HealthScoreConfig.singleWateringLogScore;
+      } else {
+        final intervals = <int>[];
+        for (int i = 1; i < waterLogs.length; i++) {
+          final daysDiff = waterLogs[i].logDate
+              .difference(waterLogs[i - 1].logDate)
+              .inDays;
+          intervals.add(daysDiff);
+        }
 
-      // Penalty for inconsistency
-      if (stdDev > HealthScoreConfig.wateringInconsistencyStdDevThreshold) {
-        score -= HealthScoreConfig.wateringInconsistencyPenalty;
-        warnings.add('Unregelmäßiges Gießen');
-        recommendations.add('Versuche es regelmäßiger');
+        if (intervals.length == 1) {
+          score = intervals.first <= warningDays
+              ? 90.0
+              : HealthScoreConfig.insufficientPhDataScore;
+        } else {
+          score = HealthScoreConfig.baseScore;
+          final mean = intervals.reduce((a, b) => a + b) / intervals.length;
+          final variance =
+              intervals
+                  .map((i) => (i - mean) * (i - mean))
+                  .reduce((a, b) => a + b) /
+              intervals.length;
+          final stdDev = variance.isNaN ? 0.0 : sqrt(variance);
+
+          if (stdDev > HealthScoreConfig.wateringInconsistencyStdDevThreshold) {
+            score -= HealthScoreConfig.wateringInconsistencyPenalty;
+            warnings.add('Unregelmäßiges Gießen');
+            recommendations.add('Versuche es regelmäßiger');
+          }
+        }
       }
 
-      // Phase-specific penalty for time since last watering
+      // Apply phase-specific recency penalty across ALL watering log counts
       if (daysSinceLastWater > criticalDays) {
         score -= HealthScoreConfig.wateringCriticalPenalty;
       } else if (daysSinceLastWater > warningDays) {
@@ -231,45 +211,37 @@ class HealthScoreService implements IHealthScoreService {
   }
 
   /// Factor 2: pH Stability (25%)
-  Future<double> _calculatePhScore(
-    int plantId,
+  double _calculatePhScore(
+    List<PlantLog> logs,
     List<String> warnings,
     List<String> recommendations,
-  ) async {
+  ) {
     try {
-      final logs = await _logRepo.findByPlant(plantId);
       final phLogs = logs.where((l) => l.phIn != null).toList();
 
-      // ✅ AUDIT FIX: Magic numbers extracted to HealthScoreConfig
       if (phLogs.isEmpty) {
-        return HealthScoreConfig.noPhLogsScore; // Neutral score if no pH data
+        return HealthScoreConfig.noPhLogsScore;
       }
 
       if (phLogs.length < HealthScoreConfig.minPhLogsForTrend) {
-        return HealthScoreConfig
-            .insufficientPhDataScore; // Not enough data for trend
+        return HealthScoreConfig.insufficientPhDataScore;
       }
 
-      // Get recent pH values (last 10 logs)
       phLogs.sort((a, b) => b.logDate.compareTo(a.logDate));
       final recentPh = phLogs
           .take(HealthScoreConfig.recentPhLogsCount)
           .map((l) => l.phIn!)
           .toList();
 
-      // ✅ FIX: Additional safety check before reduce
       if (recentPh.isEmpty) return HealthScoreConfig.noPhLogsScore;
 
-      // Calculate pH statistics
       final avgPh = recentPh.reduce((a, b) => a + b) / recentPh.length;
       final minPh = recentPh.reduce((a, b) => a < b ? a : b);
       final maxPh = recentPh.reduce((a, b) => a > b ? a : b);
       final range = maxPh - minPh;
 
-      // ✅ AUDIT FIX: Magic numbers extracted to HealthScoreConfig
       double score = HealthScoreConfig.baseScore;
 
-      // Check if pH is in optimal range
       if (HealthScoreConfig.isPhInCriticalRange(avgPh)) {
         score -= HealthScoreConfig.phCriticalRangePenalty;
         warnings.add('pH außerhalb optimal (Ø ${avgPh.toStringAsFixed(1)})');
@@ -281,7 +253,6 @@ class HealthScoreService implements IHealthScoreService {
         warnings.add('pH kann optimiert werden');
       }
 
-      // Check pH stability
       if (range > HealthScoreConfig.phStabilityCriticalRange) {
         score -= HealthScoreConfig.phStabilityCriticalPenalty;
         warnings.add(
@@ -303,46 +274,39 @@ class HealthScoreService implements IHealthScoreService {
   }
 
   /// Factor 3: EC/Nutrient Health (20%)
-  Future<double> _calculateEcScore(
-    int plantId,
+  double _calculateEcScore(
+    List<PlantLog> logs,
     PlantPhase phase,
     List<String> warnings,
     List<String> recommendations,
-  ) async {
+  ) {
     try {
-      final logs = await _logRepo.findByPlant(plantId);
       final ecLogs = logs.where((l) => l.ecIn != null).toList();
 
-      // ✅ AUDIT FIX: Magic numbers extracted to HealthScoreConfig
       if (ecLogs.isEmpty) {
-        return HealthScoreConfig.noEcLogsScore; // Neutral if no EC data
+        return HealthScoreConfig.noEcLogsScore;
       }
 
       if (ecLogs.length < HealthScoreConfig.minEcLogsForTrend) {
         return HealthScoreConfig.insufficientEcDataScore;
       }
 
-      // Get recent EC values
       ecLogs.sort((a, b) => b.logDate.compareTo(a.logDate));
       final recentEc = ecLogs
           .take(HealthScoreConfig.recentEcLogsCount)
           .map((l) => l.ecIn!)
           .toList();
 
-      // ✅ FIX: Additional safety check before reduce
       if (recentEc.isEmpty) return HealthScoreConfig.noEcLogsScore;
 
       final avgEc = recentEc.reduce((a, b) => a + b) / recentEc.length;
 
-      // Get phase-specific EC thresholds
       final thresholds = _getEcThresholds(phase);
       final minEc = thresholds['min']!;
       final maxEc = thresholds['max']!;
 
-      // ✅ AUDIT FIX: Magic numbers extracted to HealthScoreConfig
       double score = HealthScoreConfig.baseScore;
 
-      // Check for EC trends
       if (recentEc.length >= HealthScoreConfig.minEcLogsForTrendDetection) {
         final isIncreasing = recentEc[0] > recentEc[recentEc.length - 1];
         final change = (recentEc[0] - recentEc[recentEc.length - 1]).abs();
@@ -354,7 +318,6 @@ class HealthScoreService implements IHealthScoreService {
         }
       }
 
-      // Phase-specific EC range checking
       if (avgEc > maxEc) {
         score -= HealthScoreConfig.ecOutOfRangeHighPenalty;
         warnings.add(
@@ -389,14 +352,12 @@ class HealthScoreService implements IHealthScoreService {
     try {
       final photos = await _photoRepo.getPhotosByPlantId(plantId);
 
-      // ✅ AUDIT FIX: Magic numbers extracted to HealthScoreConfig
       if (photos.isEmpty) {
         warnings.add('Noch keine Fotos');
         recommendations.add('Wöchentliche Fotos helfen beim Vergleich');
         return HealthScoreConfig.noPhotosScore;
       }
 
-      // Check photo frequency
       photos.sort((a, b) => b.createdAt.compareTo(a.createdAt));
       final daysSinceLastPhoto = DateTime.now()
           .difference(photos.first.createdAt)
@@ -413,7 +374,6 @@ class HealthScoreService implements IHealthScoreService {
         warnings.add('Letztes Foto vor $daysSinceLastPhoto Tagen');
       }
 
-      // Bonus for regular photo documentation
       if (photos.length >= HealthScoreConfig.photoBonusMinCount) {
         score += HealthScoreConfig.photoBonus;
       }
@@ -428,24 +388,22 @@ class HealthScoreService implements IHealthScoreService {
   }
 
   /// Factor 5: Log Activity (10%)
-  Future<double> _calculateActivityScore(
-    int plantId,
+  double _calculateActivityScore(
+    List<PlantLog> logs,
     List<String> warnings,
     List<String> recommendations,
-  ) async {
+  ) {
     try {
-      final logs = await _logRepo.findByPlant(plantId);
-
-      // ✅ AUDIT FIX: Magic numbers extracted to HealthScoreConfig
       if (logs.isEmpty) {
         warnings.add('Noch keine Einträge');
         recommendations.add('Beginne mit regelmäßigen Einträgen');
         return HealthScoreConfig.noLogsScore;
       }
 
-      logs.sort((a, b) => b.logDate.compareTo(a.logDate));
+      final sortedLogs = List<PlantLog>.from(logs)
+        ..sort((a, b) => b.logDate.compareTo(a.logDate));
       final daysSinceLastLog = DateTime.now()
-          .difference(logs.first.logDate)
+          .difference(sortedLogs.first.logDate)
           .inDays;
 
       double score = HealthScoreConfig.baseScore;
@@ -458,8 +416,7 @@ class HealthScoreService implements IHealthScoreService {
         score -= HealthScoreConfig.activityWarningPenalty;
       }
 
-      // Bonus for consistent logging
-      if (logs.length >= HealthScoreConfig.activityBonusMinCount) {
+      if (sortedLogs.length >= HealthScoreConfig.activityBonusMinCount) {
         score += HealthScoreConfig.activityBonus;
       }
 

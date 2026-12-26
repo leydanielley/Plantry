@@ -121,7 +121,7 @@ mixin ErrorHandlingMixin<T extends StatefulWidget> on State<T> {
               const SizedBox(height: 4),
               Text(
                 details,
-                style: TextStyle(
+                style: const TextStyle(
                   fontSize: 12,
                   color: DT.textSecondary,
                   fontFamily: 'monospace',

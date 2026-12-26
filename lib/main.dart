@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:growlog_app/models/app_settings.dart';
 import 'package:growlog_app/repositories/interfaces/i_settings_repository.dart';
+import 'package:growlog_app/services/interfaces/i_notification_service.dart';
 import 'package:growlog_app/screens/splash_screen.dart';
 import 'package:growlog_app/screens/privacy_policy_screen.dart';
 import 'package:growlog_app/utils/app_theme.dart';
@@ -16,6 +17,7 @@ import 'package:growlog_app/providers/plant_provider.dart';
 import 'package:growlog_app/providers/grow_provider.dart';
 import 'package:growlog_app/providers/room_provider.dart';
 import 'package:growlog_app/providers/log_provider.dart';
+import 'package:growlog_app/providers/settings_provider.dart';
 
 // Import sqflite_ffi for Desktop platforms
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -83,6 +85,9 @@ Future<void> main() async {
   runApp(
     MultiProvider(
       providers: [
+        ChangeNotifierProvider<SettingsProvider>.value(
+          value: getIt<SettingsProvider>()..loadSettings(),
+        ),
         ChangeNotifierProvider(create: (_) => PlantProvider(getIt())),
         ChangeNotifierProvider(create: (_) => GrowProvider(getIt())),
         ChangeNotifierProvider(create: (_) => RoomProvider(getIt())),
@@ -103,76 +108,59 @@ class GrowLogApp extends StatefulWidget {
   State<GrowLogApp> createState() => GrowLogAppState();
 }
 
-class GrowLogAppState extends State<GrowLogApp> with WidgetsBindingObserver {
-  final ISettingsRepository _settingsRepo = getIt<ISettingsRepository>();
+class GrowLogAppState extends State<GrowLogApp> {
+  SettingsProvider? _fallbackSettingsProvider;
 
-  late AppSettings _settings = AppSettings(
-    language: 'de',
-    isDarkMode: true,
-    isExpertMode: false,
-    nutrientUnit: NutrientUnit.ec,
-    ppmScale: PpmScale.scale700,
-    temperatureUnit: TemperatureUnit.celsius,
-    lengthUnit: LengthUnit.cm,
-    volumeUnit: VolumeUnit.liter,
-  );
-
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addObserver(this);
-    _loadSettings();
+  SettingsProvider _resolveSettingsProvider(
+    BuildContext context, {
+    required bool listen,
+  }) {
+    final provided = Provider.of<SettingsProvider?>(context, listen: listen);
+    if (provided != null) {
+      return provided;
+    }
+    if (isRegistered<SettingsProvider>()) {
+      return getIt<SettingsProvider>();
+    }
+    return _fallbackSettingsProvider ??= SettingsProvider(
+      getIt<ISettingsRepository>(),
+      notificationService: isRegistered<INotificationService>()
+          ? getIt<INotificationService>()
+          : null,
+    )..loadSettings();
   }
 
   @override
   void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
+    _fallbackSettingsProvider?.dispose();
     super.dispose();
   }
 
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    super.didChangeAppLifecycleState(state);
-    if (state == AppLifecycleState.paused) {
-      unawaited(
-        _settingsRepo.saveSettings(_settings).catchError((e, stack) {
-          AppLogger.error(
-            'GrowLogApp',
-            'Failed to save settings on pause',
-            e,
-            stack,
-          );
-        }),
-      );
-    }
-  }
-
-  Future<void> _loadSettings() async {
-    try {
-      final settings = await _settingsRepo.getSettings().timeout(
-        const Duration(seconds: 5),
-      );
-      if (mounted) setState(() => _settings = settings);
-    } catch (e, stack) {
-      AppLogger.error('GrowLogApp', 'Failed to load settings', e, stack);
-    }
-  }
-
   void updateSettings(AppSettings newSettings) {
-    setState(() => _settings = newSettings);
+    final provider = _resolveSettingsProvider(context, listen: false);
+    unawaited(provider.updateSettings(newSettings));
+    if (_fallbackSettingsProvider != null && mounted) {
+      setState(() {});
+    }
   }
 
-  AppSettings get settings => _settings;
+  AppSettings get settings =>
+      _resolveSettingsProvider(context, listen: false).settings;
 
   @override
   Widget build(BuildContext context) {
+    final currentSettings = _resolveSettingsProvider(
+      context,
+      listen: true,
+    ).settings;
+
     return MaterialApp(
       title: 'Plantry',
       debugShowCheckedModeBanner: false,
-      themeMode: _settings.isDarkMode ? ThemeMode.dark : ThemeMode.light,
+      themeMode: currentSettings.isDarkMode ? ThemeMode.dark : ThemeMode.light,
       theme: AppTheme.lightTheme(),
       darkTheme: AppTheme.darkTheme(),
-      locale: Locale(_settings.language),
+      locale: Locale(currentSettings.language),
       supportedLocales: const [Locale('de'), Locale('en')],
       localizationsDelegates: const [
         GlobalMaterialLocalizations.delegate,

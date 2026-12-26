@@ -62,12 +62,10 @@ class _MockHarvestRepository implements IHarvestRepository {
       throw UnimplementedError();
 
   @override
-  Future<List<Harvest>> getDryingHarvests() async =>
-      throw UnimplementedError();
+  Future<List<Harvest>> getDryingHarvests() async => throw UnimplementedError();
 
   @override
-  Future<List<Harvest>> getCuringHarvests() async =>
-      throw UnimplementedError();
+  Future<List<Harvest>> getCuringHarvests() async => throw UnimplementedError();
 
   @override
   Future<List<Harvest>> getCompletedHarvests() async =>
@@ -164,91 +162,81 @@ void main() {
       },
     );
 
-    test(
-      'EditHarvestQualityScreen flow: same-state cured → cured writes '
-      '(rating/notes edits)',
-      () async {
-        final current = Harvest(
-          plantId: 1,
-          harvestDate: base,
-          dryingStartDate: base.add(const Duration(days: 1)),
-          dryingEndDate: base.add(const Duration(days: 10)),
-          curingStartDate: base.add(const Duration(days: 11)),
-          curingEndDate: base.add(const Duration(days: 30)),
-          dryWeight: 100.0,
-        );
-        final updated = current.copyWith(
-          rating: 5,
-          overallNotes: 'Top harvest',
-          updatedAt: DateTime.now(),
-        );
+    test('EditHarvestQualityScreen flow: same-state cured → cured writes '
+        '(rating/notes edits)', () async {
+      final current = Harvest(
+        plantId: 1,
+        harvestDate: base,
+        dryingStartDate: base.add(const Duration(days: 1)),
+        dryingEndDate: base.add(const Duration(days: 10)),
+        curingStartDate: base.add(const Duration(days: 11)),
+        curingEndDate: base.add(const Duration(days: 30)),
+        dryWeight: 100.0,
+      );
+      final updated = current.copyWith(
+        rating: 5,
+        overallNotes: 'Top harvest',
+        updatedAt: DateTime.now(),
+      );
 
-        await service.updateHarvestWithValidation(current, updated);
+      await service.updateHarvestWithValidation(current, updated);
 
-        expect(repo.updateCount, 1);
-        expect(repo.lastUpdated?.rating, 5);
-        expect(repo.lastUpdated?.overallNotes, 'Top harvest');
-      },
-    );
+      expect(repo.updateCount, 1);
+      expect(repo.lastUpdated?.rating, 5);
+      expect(repo.lastUpdated?.overallNotes, 'Top harvest');
+    });
 
-    test(
-      'HarvestDryingScreen re-fetch pattern: getHarvestById is called and '
-      'its result drives the transition check',
-      () async {
-        // Lost-update race: Screen-Snapshot zeigt noch "harvested" (kein
-        // Drying), aber in der DB hat ein anderer Tab Drying gestartet
-        // (Phase ist jetzt "drying"). Wenn der Screen den stale Snapshot
-        // als `current` weitergibt, würde harvested → dried (Skip-Step)
-        // legal scheinen — mit dem re-fetched current ist es weiterhin
-        // drying → dried, also korrekt.
-        final stale = Harvest(
-          id: 42,
-          plantId: 1,
-          harvestDate: base,
-        );
-        final fresh = Harvest(
-          id: 42,
-          plantId: 1,
-          harvestDate: base,
-          dryingStartDate: base.add(const Duration(days: 1)),
-        );
-        repo.store[42] = fresh;
+    test('HarvestDryingScreen re-fetch pattern: getHarvestById is called and '
+        'its result drives the transition check', () async {
+      // Lost-update race: Screen-Snapshot zeigt noch "harvested" (kein
+      // Drying), aber in der DB hat ein anderer Tab Drying gestartet
+      // (Phase ist jetzt "drying"). Wenn der Screen den stale Snapshot
+      // als `current` weitergibt, würde harvested → dried (Skip-Step)
+      // legal scheinen — mit dem re-fetched current ist es weiterhin
+      // drying → dried, also korrekt.
+      final stale = Harvest(id: 42, plantId: 1, harvestDate: base);
+      final fresh = Harvest(
+        id: 42,
+        plantId: 1,
+        harvestDate: base,
+        dryingStartDate: base.add(const Duration(days: 1)),
+      );
+      repo.store[42] = fresh;
 
-        // Screen-Aufrufpattern (post-fix): re-fetch via Repository, dann
-        // updated via copyWith bauen, dann Service aufrufen.
-        final current = await repo.getHarvestById(42);
-        expect(current, isNotNull, reason: 'precondition: harvest exists');
-        expect(
-          repo.getByIdCalls,
-          contains(42),
-          reason: 'screen MUST call getHarvestById before the service',
-        );
+      // Screen-Aufrufpattern (post-fix): re-fetch via Repository, dann
+      // updated via copyWith bauen, dann Service aufrufen.
+      final current = await repo.getHarvestById(42);
+      expect(current, isNotNull, reason: 'precondition: harvest exists');
+      expect(
+        repo.getByIdCalls,
+        contains(42),
+        reason: 'screen MUST call getHarvestById before the service',
+      );
 
-        // Aus dem fresh-State (drying) → updated mit dryingEndDate
-        // = drying → dried (legaler Vorwärtsübergang).
-        final updated = current!.copyWith(
-          dryingEndDate: base.add(const Duration(days: 10)),
-          dryWeight: 95.5,
-          updatedAt: DateTime.now(),
-        );
+      // Aus dem fresh-State (drying) → updated mit dryingEndDate
+      // = drying → dried (legaler Vorwärtsübergang).
+      final updated = current!.copyWith(
+        dryingEndDate: base.add(const Duration(days: 10)),
+        dryWeight: 95.5,
+        updatedAt: DateTime.now(),
+      );
 
-        await service.updateHarvestWithValidation(current, updated);
+      await service.updateHarvestWithValidation(current, updated);
 
-        expect(repo.updateCount, 1);
-        expect(repo.lastUpdated?.dryingStartDate, isNotNull);
-        expect(repo.lastUpdated?.dryingEndDate, isNotNull);
+      expect(repo.updateCount, 1);
+      expect(repo.lastUpdated?.dryingStartDate, isNotNull);
+      expect(repo.lastUpdated?.dryingEndDate, isNotNull);
 
-        // Demonstration des verhinderten Bugs: ohne Re-Fetch hätte der
-        // Screen `stale` (Phase=harvested) als current übergeben. Phasen-
-        // technisch wäre harvested → dried noch legal — aber der so
-        // erzeugte updated würde aus `stale` (ohne dryingStartDate)
-        // gebaut, hätte also nur dryingEndDate gesetzt. validatePhaseOrder
-        // toleriert das (nur prüft Reihenfolge bei beiden gesetzt), aber
-        // der semantische Sinn (dryingStartDate fehlt) wäre verloren.
-        // Wichtigste Garantie hier: getHarvestById wurde aufgerufen.
-        expect(stale.dryingStartDate, isNull);
-      },
-    );
+      // Demonstration des verhinderten Bugs: ohne Re-Fetch hätte der
+      // Screen `stale` (Phase=harvested) als current übergeben. Phasen-
+      // technisch wäre harvested → dried noch legal — aber der so
+      // erzeugte updated würde aus `stale` (ohne dryingStartDate)
+      // gebaut, hätte also nur dryingEndDate gesetzt. validatePhaseOrder
+      // toleriert das (nur prüft Reihenfolge bei beiden gesetzt), aber
+      // der semantische Sinn (dryingStartDate fehlt) wäre verloren.
+      // Wichtigste Garantie hier: getHarvestById wurde aufgerufen.
+      expect(stale.dryingStartDate, isNull);
+    });
 
     test(
       'HarvestCuringScreen re-fetch pattern: getHarvestById is called and '
@@ -311,37 +299,34 @@ void main() {
       },
     );
 
-    test(
-      'EditHarvestDryingScreen flow: illegal backward edit (clear endDate '
-      'on cured harvest) throws and does NOT write',
-      () async {
-        // Simuliert: User editiert eine Drying-Phase auf einer Ernte,
-        // die bereits cured ist, und versucht dryingEndDate auf null
-        // zu setzen → würde Phase auf "drying" zurückwerfen.
-        final current = Harvest(
-          plantId: 1,
-          harvestDate: base,
-          dryingStartDate: base.add(const Duration(days: 1)),
-          dryingEndDate: base.add(const Duration(days: 10)),
-          curingStartDate: base.add(const Duration(days: 11)),
-          curingEndDate: base.add(const Duration(days: 30)),
-          dryWeight: 100.0,
-        );
-        // copyWith mit null-Reset wäre nötig — hier simulieren wir mit
-        // einem neuen Harvest-Objekt, das die alten End-Daten verliert.
-        final updated = Harvest(
-          plantId: 1,
-          harvestDate: base,
-          dryingStartDate: base.add(const Duration(days: 1)),
-          dryWeight: 100.0,
-        );
+    test('EditHarvestDryingScreen flow: illegal backward edit (clear endDate '
+        'on cured harvest) throws and does NOT write', () async {
+      // Simuliert: User editiert eine Drying-Phase auf einer Ernte,
+      // die bereits cured ist, und versucht dryingEndDate auf null
+      // zu setzen → würde Phase auf "drying" zurückwerfen.
+      final current = Harvest(
+        plantId: 1,
+        harvestDate: base,
+        dryingStartDate: base.add(const Duration(days: 1)),
+        dryingEndDate: base.add(const Duration(days: 10)),
+        curingStartDate: base.add(const Duration(days: 11)),
+        curingEndDate: base.add(const Duration(days: 30)),
+        dryWeight: 100.0,
+      );
+      // copyWith mit null-Reset wäre nötig — hier simulieren wir mit
+      // einem neuen Harvest-Objekt, das die alten End-Daten verliert.
+      final updated = Harvest(
+        plantId: 1,
+        harvestDate: base,
+        dryingStartDate: base.add(const Duration(days: 1)),
+        dryWeight: 100.0,
+      );
 
-        expect(
-          () => service.updateHarvestWithValidation(current, updated),
-          throwsA(isA<HarvestTransitionException>()),
-        );
-        expect(repo.updateCount, 0, reason: 'illegal transition must not hit DB');
-      },
-    );
+      expect(
+        () => service.updateHarvestWithValidation(current, updated),
+        throwsA(isA<HarvestTransitionException>()),
+      );
+      expect(repo.updateCount, 0, reason: 'illegal transition must not hit DB');
+    });
   });
 }

@@ -360,7 +360,7 @@ class _PlantDetailScreenState extends State<PlantDetailScreen> {
                     padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
                     sliver: SliverList(
                       delegate: SliverChildBuilderDelegate((ctx, i) {
-                        if (i == _logs.length)
+                        if (i == _logs.length) {
                           return const Center(
                             child: Padding(
                               padding: EdgeInsets.all(16),
@@ -369,6 +369,7 @@ class _PlantDetailScreenState extends State<PlantDetailScreen> {
                               ),
                             ),
                           );
+                        }
                         return _buildLogCard(_logs[i]);
                       }, childCount: _logs.length + (_hasMoreLogs ? 1 : 0)),
                     ),

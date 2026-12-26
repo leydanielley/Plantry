@@ -6,8 +6,6 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:path_provider/path_provider.dart';
-import 'package:path/path.dart' as path;
 import 'package:growlog_app/models/plant.dart';
 import 'package:growlog_app/models/plant_log.dart';
 import 'package:growlog_app/models/fertilizer.dart';
@@ -154,118 +152,121 @@ class _EditLogScreenState extends State<EditLogScreen> {
           ? const Center(child: CircularProgressIndicator(color: DT.accent))
           : Form(
               key: _formKey,
-              child: ListView(
+              child: SingleChildScrollView(
                 padding: const EdgeInsets.all(16),
-                children: [
-                  _buildHeaderCard(),
-                  const SizedBox(height: 24),
-                  _buildActionSelector(),
-                  const SizedBox(height: 24),
-                  if (_selectedAction == ActionType.phaseChange) ...[
-                    _buildPhaseSelector(),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _buildHeaderCard(),
                     const SizedBox(height: 24),
-                  ],
-                  _dateTile(),
-                  const SizedBox(height: 24),
-                  _buildPhotoSection(),
-                  const SizedBox(height: 24),
-                  if (_selectedAction == ActionType.water ||
-                      _selectedAction == ActionType.feed) ...[
-                    _section(_t['section_water_values']),
-                    PlantryFormField(
-                      controller: _waterAmountController,
-                      label: _t['label_water_amount'],
-                      keyboardType: TextInputType.number,
+                    _buildActionSelector(),
+                    const SizedBox(height: 24),
+                    if (_selectedAction == ActionType.phaseChange) ...[
+                      _buildPhaseSelector(),
+                      const SizedBox(height: 24),
+                    ],
+                    _dateTile(),
+                    const SizedBox(height: 24),
+                    _buildPhotoSection(),
+                    const SizedBox(height: 24),
+                    if (_selectedAction == ActionType.water ||
+                        _selectedAction == ActionType.feed) ...[
+                      _section(_t['section_water_values']),
+                      PlantryFormField(
+                        controller: _waterAmountController,
+                        label: _t['label_water_amount'],
+                        keyboardType: TextInputType.number,
+                      ),
+                      const SizedBox(height: 16),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: PlantryFormField(
+                              controller: _phInController,
+                              label: _t['label_ph_in'],
+                              keyboardType: TextInputType.number,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: PlantryFormField(
+                              controller: _ecInController,
+                              label: _t['label_ec_in'],
+                              keyboardType: TextInputType.number,
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (widget.plant.medium.needsRunoffFlags) ...[
+                        const SizedBox(height: 12),
+                        _buildRunoffSection(),
+                        const SizedBox(height: 8),
+                        _buildCleanseRow(),
+                      ],
+                      const SizedBox(height: 24),
+                    ],
+                    if (_selectedAction == ActionType.feed) ...[
+                      _buildFertilizerSection(),
+                      const SizedBox(height: 24),
+                    ],
+                    if (_selectedAction == ActionType.transplant) ...[
+                      _section(_t['section_container_system']),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: PlantryFormField(
+                              controller: _containerSizeController,
+                              label: _t['label_pot_size'],
+                              keyboardType: TextInputType.number,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: PlantryFormField(
+                              controller: _systemReservoirSizeController,
+                              label: _t['label_reservoir_size'],
+                              keyboardType: TextInputType.number,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 24),
+                    ],
+                    _section(_t['section_environment_note']),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: PlantryFormField(
+                            controller: _temperatureController,
+                            label: _t['label_temperature'],
+                            keyboardType: TextInputType.number,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: PlantryFormField(
+                            controller: _humidityController,
+                            label: _t['label_humidity'],
+                            keyboardType: TextInputType.number,
+                          ),
+                        ),
+                      ],
                     ),
                     const SizedBox(height: 16),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: PlantryFormField(
-                            controller: _phInController,
-                            label: _t['label_ph_in'],
-                            keyboardType: TextInputType.number,
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: PlantryFormField(
-                            controller: _ecInController,
-                            label: _t['label_ec_in'],
-                            keyboardType: TextInputType.number,
-                          ),
-                        ),
-                      ],
+                    PlantryFormField(
+                      controller: _noteController,
+                      label: _t['notes'],
+                      maxLines: 3,
                     ),
-                    if (widget.plant.medium.needsRunoffFlags) ...[
-                      const SizedBox(height: 12),
-                      _buildRunoffSection(),
-                      const SizedBox(height: 8),
-                      _buildCleanseRow(),
-                    ],
-                    const SizedBox(height: 24),
-                  ],
-                  if (_selectedAction == ActionType.feed) ...[
-                    _buildFertilizerSection(),
-                    const SizedBox(height: 24),
-                  ],
-                  if (_selectedAction == ActionType.transplant) ...[
-                    _section(_t['section_container_system']),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: PlantryFormField(
-                            controller: _containerSizeController,
-                            label: _t['label_pot_size'],
-                            keyboardType: TextInputType.number,
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: PlantryFormField(
-                            controller: _systemReservoirSizeController,
-                            label: _t['label_reservoir_size'],
-                            keyboardType: TextInputType.number,
-                          ),
-                        ),
-                      ],
+                    const SizedBox(height: 32),
+                    PlantryButton(
+                      label: _t['save_changes'],
+                      onPressed: _save,
+                      fullWidth: true,
                     ),
-                    const SizedBox(height: 24),
+                    const SizedBox(height: 40),
                   ],
-                  _section(_t['section_environment_note']),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: PlantryFormField(
-                          controller: _temperatureController,
-                          label: _t['label_temperature'],
-                          keyboardType: TextInputType.number,
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: PlantryFormField(
-                          controller: _humidityController,
-                          label: _t['label_humidity'],
-                          keyboardType: TextInputType.number,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                  PlantryFormField(
-                    controller: _noteController,
-                    label: _t['notes'],
-                    maxLines: 3,
-                  ),
-                  const SizedBox(height: 32),
-                  PlantryButton(
-                    label: _t['save_changes'],
-                    onPressed: _save,
-                    fullWidth: true,
-                  ),
-                  const SizedBox(height: 40),
-                ],
+                ),
               ),
             ),
     );
@@ -797,7 +798,9 @@ class _EditLogScreenState extends State<EditLogScreen> {
   );
 
   Future<void> _save() async {
-    if (_formKey.currentState?.validate() != true) return;
+    if (_formKey.currentState?.validate() != true) {
+      return;
+    }
     if (_selectedAction == ActionType.phaseChange &&
         _selectedNewPhase == null) {
       AppMessages.showError(context, _t['error_phase_required']);
@@ -805,25 +808,6 @@ class _EditLogScreenState extends State<EditLogScreen> {
     }
     setState(() => _isLoading = true);
     try {
-      // Delete photos marked for removal
-      for (final pid in _photosToDelete) {
-        await _photoRepo.deletePhoto(pid);
-      }
-
-      // Copy new photos to documents dir
-      final photoPaths = <String>[];
-      final dir = await getApplicationDocumentsDirectory();
-      for (final p in _newPhotos) {
-        final f =
-            '${DateTime.now().millisecondsSinceEpoch}_${path.basename(p.path)}';
-        final saved = await File(p.path).copy(path.join(dir.path, 'photos', f));
-        photoPaths.add(saved.path);
-      }
-
-      // Pre-delete fertilizers — saveSingleLog only deletes+reinserts when non-empty,
-      // so we handle the "user removed all fertilizers" case explicitly here.
-      await _logFertilizerRepo.deleteByLog(widget.log.id!);
-
       final updatedLog = widget.log.copyWith(
         actionType: _selectedAction,
         logDate: _selectedDate,
@@ -845,21 +829,27 @@ class _EditLogScreenState extends State<EditLogScreen> {
         note: _noteController.text,
       );
 
-      // Route through LogService — handles log update, fertilizers, photos,
-      // and plant phase/transplant updates atomically.
+      // Route through LogService — handles log update, fertilizers (including
+      // clearing when empty), photo staging/commits, photo deletions, and plant
+      // phase/transplant updates inside a single atomic transaction.
       await _logService.saveSingleLog(
         plant: widget.plant,
         log: updatedLog,
         fertilizers: _selectedFertilizers,
-        photoPaths: photoPaths,
+        photoPaths: _newPhotos.map((p) => p.path).toList(),
+        photoIdsToDelete: _photosToDelete.toList(),
         newPhase: _selectedNewPhase,
       );
 
-      if (!mounted) return;
+      if (!mounted) {
+        return;
+      }
       Navigator.pop(context, true);
     } catch (e) {
-      if (mounted) AppMessages.showError(context, _t['error_saving_log']);
-      setState(() => _isLoading = false);
+      if (mounted) {
+        AppMessages.showError(context, _t['error_saving_log']);
+        setState(() => _isLoading = false);
+      }
     }
   }
 }

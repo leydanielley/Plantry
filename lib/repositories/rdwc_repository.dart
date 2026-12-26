@@ -632,6 +632,20 @@ class RdwcRepository with RepositoryErrorHandler implements IRdwcRepository {
         final logId = await txn.insert('rdwc_logs', log.toMap());
         AppLogger.info('RdwcRepository', 'Created RDWC log', 'ID: $logId');
 
+        // 1b. Insert fertilizers atomically if provided on the RdwcLog object
+        if (log.fertilizers != null && log.fertilizers!.isNotEmpty) {
+          for (final fert in log.fertilizers!) {
+            final row = RdwcLogFertilizer(
+              rdwcLogId: logId,
+              fertilizerId: fert.fertilizerId,
+              amount: fert.amount,
+              amountType: fert.amountType,
+              createdAt: fert.createdAt,
+            );
+            await txn.insert('rdwc_log_fertilizers', row.toMap());
+          }
+        }
+
         // 2. Update system level only for complete logs (pending_measurement
         //    logs don't have a confirmed levelAfter yet)
         if (log.levelAfter != null && log.logStatus == 'complete') {
@@ -664,7 +678,7 @@ class RdwcRepository with RepositoryErrorHandler implements IRdwcRepository {
       final db = await _dbHelper.database;
 
       return await db.transaction((txn) async {
-        // 1. Update log
+        // 1. Update log row
         final count = await txn.update(
           'rdwc_logs',
           log.toMap(),
@@ -673,34 +687,47 @@ class RdwcRepository with RepositoryErrorHandler implements IRdwcRepository {
         );
         AppLogger.info('RdwcRepository', 'Updated RDWC log', 'ID: ${log.id}');
 
-        // 2. Delete old fertilizers for this log (will be re-added by caller if needed)
-        // This prevents duplicate fertilizers when updating a log
-        if (log.id != null) {
+        // 2. Replace fertilizers atomically ONLY when log.fertilizers was explicitly supplied
+        if (log.id != null && log.fertilizers != null) {
           await txn.delete(
             'rdwc_log_fertilizers',
             where: 'rdwc_log_id = ?',
             whereArgs: [log.id],
           );
-          AppLogger.info(
-            'RdwcRepository',
-            'Cleared old fertilizers for log',
-            'ID: ${log.id}',
-          );
+          for (final fert in log.fertilizers!) {
+            final row = RdwcLogFertilizer(
+              rdwcLogId: log.id!,
+              fertilizerId: fert.fertilizerId,
+              amount: fert.amount,
+              amountType: fert.amountType,
+              createdAt: fert.createdAt,
+            );
+            await txn.insert('rdwc_log_fertilizers', row.toMap());
+          }
         }
 
-        // 3. Update system level if levelAfter changed
-        if (log.levelAfter != null) {
-          await txn.update(
-            'rdwc_systems',
-            {'current_level': log.levelAfter},
-            where: 'id = ?',
-            whereArgs: [log.systemId],
-          );
-          AppLogger.info(
-            'RdwcRepository',
-            'Updated system level',
-            'ID: ${log.systemId}, Level: ${log.levelAfter} L',
-          );
+        // 3. Recalculate system current_level from the LATEST non-archived 'complete' log
+        // so editing an older historical log or pending_measurement log never clobbers current_level!
+        final latestComplete = await txn.query(
+          'rdwc_logs',
+          columns: ['level_after'],
+          where:
+              "system_id = ? AND archived = 0 AND log_status = 'complete' AND level_after IS NOT NULL",
+          whereArgs: [log.systemId],
+          orderBy: 'log_date DESC, id DESC',
+          limit: 1,
+        );
+        if (latestComplete.isNotEmpty) {
+          final latestLevel = (latestComplete.first['level_after'] as num?)
+              ?.toDouble();
+          if (latestLevel != null) {
+            await txn.update(
+              'rdwc_systems',
+              {'current_level': latestLevel},
+              where: 'id = ?',
+              whereArgs: [log.systemId],
+            );
+          }
         }
 
         return count;
@@ -1082,92 +1109,42 @@ class RdwcRepository with RepositoryErrorHandler implements IRdwcRepository {
     try {
       final db = await _dbHelper.database;
 
-      // Single JOIN query instead of N+1 queries
-      final maps = await db.rawQuery(
-        '''
-        SELECT
-          rl.*,
-          rlf.id as rlf_id,
-          rlf.fertilizer_id,
-          rlf.amount,
-          rlf.amount_type,
-          f.name as fert_name,
-          f.brand as fert_brand,
-          f.npk as fert_npk
-        FROM rdwc_logs rl
-        LEFT JOIN rdwc_log_fertilizers rlf ON rl.id = rlf.rdwc_log_id
-        LEFT JOIN fertilizers f ON rlf.fertilizer_id = f.id
-        WHERE rl.system_id = ? AND rl.archived = 0
-        ORDER BY rl.log_date DESC, rl.id DESC
-        LIMIT ?
-      ''',
-        // ✅ MEDIUM PRIORITY FIX: Reduced multiplier from 10 to 3
-        // Previous: limit * 10 was too aggressive (100 logs → 1000 rows)
-        // New: limit * 3 is more reasonable (average 3 fertilizers per log)
-        // Still allows logs with multiple fertilizers while reducing over-fetch
-        [systemId, limit * 3],
+      // Step 1: Fetch exact `limit` logs preserving all schema columns (note, water_consumed, log_status, etc.)
+      final logRows = await db.query(
+        'rdwc_logs',
+        where: 'system_id = ? AND archived = 0',
+        whereArgs: [systemId],
+        orderBy: 'log_date DESC, id DESC',
+        limit: limit,
       );
 
-      // Group results by log_id
-      final logMap = <int, Map<String, dynamic>>{};
-      final fertilizerMap = <int, List<Map<String, dynamic>>>{};
+      if (logRows.isEmpty) return [];
 
-      for (final row in maps) {
-        final logId = row['id'] as int;
+      final logs = logRows.map((row) => RdwcLog.fromMap(row)).toList();
+      final logIds = logs.map((l) => l.id).whereType<int>().toList();
+      if (logIds.isEmpty) return logs;
 
-        // Store log data (only once per log_id)
-        if (!logMap.containsKey(logId)) {
-          logMap[logId] = {
-            'id': row['id'],
-            'system_id': row['system_id'],
-            'log_date': row['log_date'],
-            'log_type': row['log_type'],
-            'level_before': row['level_before'],
-            'level_after': row['level_after'],
-            'water_added': row['water_added'],
-            'water_temp': row['water_temp'],
-            'ph_before': row['ph_before'],
-            'ph_after': row['ph_after'],
-            'ec_before': row['ec_before'],
-            'ec_after': row['ec_after'],
-            'notes': row['notes'],
-            'created_at': row['created_at'],
-          };
-          fertilizerMap[logId] = [];
-        }
+      // Step 2: Batch-load ALL fertilizers for those logIds in a single IN query (never truncates!)
+      final placeholders = List.filled(logIds.length, '?').join(',');
+      final fertRows = await db.rawQuery('''
+        SELECT * FROM rdwc_log_fertilizers
+        WHERE rdwc_log_id IN ($placeholders)
+        ORDER BY rdwc_log_id ASC, id ASC
+        ''', logIds);
 
-        // Add fertilizer if present
-        if (row['rlf_id'] != null) {
-          fertilizerMap[logId]!.add({
-            'id': row['rlf_id'],
-            'fertilizer_id': row['fertilizer_id'],
-            'amount': row['amount'],
-            'amount_type': row['amount_type'],
-            'name': row['fert_name'],
-            'brand': row['fert_brand'],
-            'npk': row['fert_npk'],
-          });
-        }
+      final fertsByLogId = <int, List<RdwcLogFertilizer>>{};
+      for (final fRow in fertRows) {
+        final fert = RdwcLogFertilizer.fromMap(fRow);
+        fertsByLogId.putIfAbsent(fert.rdwcLogId, () => []).add(fert);
       }
 
-      // Convert to RdwcLog objects
-      final logs = <RdwcLog>[];
-      for (final logId in logMap.keys.take(limit)) {
-        final logData = logMap[logId];
-        if (logData == null) continue; // ✅ FIX: Skip if logData is null
-
-        final log = RdwcLog.fromMap(logData);
-
-        // Convert fertilizer maps to RdwcLogFertilizer objects
-        final fertilizers =
-            (fertilizerMap[logId] ?? []) // ✅ FIX: Use ?? [] for safety
-                .map((fMap) => RdwcLogFertilizer.fromMap(fMap))
-                .toList();
-
-        logs.add(log.copyWith(fertilizers: fertilizers));
-      }
-
-      return logs;
+      return logs
+          .map(
+            (log) => log.copyWith(
+              fertilizers: fertsByLogId[log.id] ?? const <RdwcLogFertilizer>[],
+            ),
+          )
+          .toList();
     } catch (e) {
       AppLogger.error(
         'RdwcRepository',
@@ -1352,6 +1329,9 @@ class RdwcRepository with RepositoryErrorHandler implements IRdwcRepository {
   /// ✅ FIX v11: Use transaction for atomic operation
   @override
   Future<int> updateRecipe(RdwcRecipe recipe) async {
+    if (recipe.id == null) {
+      throw ArgumentError('Cannot update recipe without id');
+    }
     try {
       final db = await _dbHelper.database;
 
@@ -1371,9 +1351,14 @@ class RdwcRepository with RepositoryErrorHandler implements IRdwcRepository {
           whereArgs: [recipe.id],
         );
 
-        // 3. Insert new fertilizers
+        // 3. Insert new fertilizers binding recipe.id! explicitly
         for (final fert in recipe.fertilizers) {
-          await txn.insert('rdwc_recipe_fertilizers', fert.toMap());
+          final boundFert = RecipeFertilizer(
+            recipeId: recipe.id!,
+            fertilizerId: fert.fertilizerId,
+            mlPerLiter: fert.mlPerLiter,
+          );
+          await txn.insert('rdwc_recipe_fertilizers', boundFert.toMap());
         }
 
         AppLogger.info('RdwcRepository', 'Updated recipe', 'ID: ${recipe.id}');

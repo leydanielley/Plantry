@@ -337,33 +337,36 @@ class _NutrientCalculatorScreenState extends State<NutrientCalculatorScreen> {
       ],
       body: Form(
         key: _formKey,
-        child: ListView(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.all(16),
-          children: [
-            _buildInfoCard(),
-            const SizedBox(height: 24),
-            // Show system info only if system is provided
-            if (widget.system != null) ...[
-              _buildSystemInfo(),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _buildInfoCard(),
               const SizedBox(height: 24),
-            ],
-            // Show calculator mode selector only in standalone mode
-            if (widget.system == null) ...[
-              _buildModeSelector(),
+              // Show system info only if system is provided
+              if (widget.system != null) ...[
+                _buildSystemInfo(),
+                const SizedBox(height: 24),
+              ],
+              // Show calculator mode selector only in standalone mode
+              if (widget.system == null) ...[
+                _buildModeSelector(),
+                const SizedBox(height: 24),
+              ],
+              _buildCurrentStatusSection(),
               const SizedBox(height: 24),
+              _buildTargetSection(),
+              const SizedBox(height: 24),
+              _buildCalculateButton(),
+              if (_result != null) ...[
+                const SizedBox(height: 32),
+                const Divider(thickness: 2),
+                const SizedBox(height: 16),
+                _buildResultSection(),
+              ],
             ],
-            _buildCurrentStatusSection(),
-            const SizedBox(height: 24),
-            _buildTargetSection(),
-            const SizedBox(height: 24),
-            _buildCalculateButton(),
-            if (_result != null) ...[
-              const SizedBox(height: 32),
-              const Divider(thickness: 2),
-              const SizedBox(height: 16),
-              _buildResultSection(),
-            ],
-          ],
+          ),
         ),
       ),
     );

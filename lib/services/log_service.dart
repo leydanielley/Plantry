@@ -70,12 +70,11 @@ class LogService implements ILogService {
   /// ✅ FR-B-005 / QA-004: Cleanup hook for staging files that survived a
   /// crash mid-save. Intended to be called once on app startup. Best-effort —
   /// failures are logged but never thrown.
+  @override
   Future<void> cleanStalePhotoStaging() async {
     try {
       final docs = await _appDocsDir();
-      final staging = Directory(
-        p.join(docs.path, photosSubdir, stagingSubdir),
-      );
+      final staging = Directory(p.join(docs.path, photosSubdir, stagingSubdir));
       if (!await staging.exists()) return;
 
       final cutoff = DateTime.now().subtract(_staleStagingMaxAge);
@@ -110,12 +109,7 @@ class LogService implements ILogService {
   static final List<_StagedPhoto> _emptyStaged = const <_StagedPhoto>[];
 
   /// Copies each source path into a fresh staging subdir and returns the
-  /// staged + final path pairs. The DB row is later inserted with [finalPath];
-  /// after a successful commit the staged file is renamed to [finalPath]
-  /// (a single filesystem-level move — atomic on the same volume).
-  ///
-  /// Caller MUST invoke [_cleanupStaged] in any error path before re-throwing,
-  /// otherwise staged files leak.
+  /// staged + final path pairs.
   Future<List<_StagedPhoto>> _stagePhotos(List<String> sourcePaths) async {
     if (sourcePaths.isEmpty) return _emptyStaged;
 
@@ -137,62 +131,59 @@ class LogService implements ILogService {
 
     final staged = <_StagedPhoto>[];
     try {
-      for (final source in sourcePaths) {
+      for (int idx = 0; idx < sourcePaths.length; idx++) {
+        final source = sourcePaths[idx];
         final sourceFile = File(source);
-        // _validatePhotos has already run under the same lock, but defend
-        // against the source disappearing between validation and staging.
         if (!await sourceFile.exists()) {
           throw ArgumentError('Foto-Quelldatei nicht mehr vorhanden: $source');
         }
         final basename = p.basename(source);
-        final stagedPath = p.join(stagingRun.path, basename);
-        // Final filename = timestamp + basename, lives in <docs>/photos/.
-        // Generated up-front so the DB row inserted in the transaction matches
-        // the rename target after commit.
+        // Index-prefixed so two selected photos sharing a basename never overwrite!
+        final stagedPath = p.join(stagingRun.path, '${idx}_$basename');
         final finalName =
-            '${DateTime.now().microsecondsSinceEpoch}_$basename';
+            '${DateTime.now().microsecondsSinceEpoch}_${idx}_$basename';
         final finalPath = p.join(photosDir.path, finalName);
 
         await sourceFile.copy(stagedPath);
-        staged.add(
-          _StagedPhoto(stagedPath: stagedPath, finalPath: finalPath),
-        );
+        staged.add(_StagedPhoto(stagedPath: stagedPath, finalPath: finalPath));
       }
     } catch (_) {
-      // Partial-failure cleanup: remove what we managed to copy before rethrow.
       await _cleanupStaged(staged);
       try {
         if (await stagingRun.exists()) {
           await stagingRun.delete(recursive: true);
         }
-      } catch (_) {/* best-effort */}
+      } catch (_) {
+        /* best-effort */
+      }
       rethrow;
     }
     return staged;
   }
 
-  /// Move every staged file to its [finalPath]. Returns the list of finalised
-  /// paths actually committed (may be shorter than [staged] only if a rename
-  /// failed; in that case the partial set is rolled back by the caller).
+  /// Move every staged file to its [finalPath].
   Future<void> _commitStaged(List<_StagedPhoto> staged) async {
     for (final entry in staged) {
       final stagedFile = File(entry.stagedPath);
       try {
         await stagedFile.rename(entry.finalPath);
       } on FileSystemException {
-        // Different volume / rename not supported — fall back to copy+delete.
         await stagedFile.copy(entry.finalPath);
         try {
           await stagedFile.delete();
-        } catch (_) {/* best-effort */}
+        } catch (_) {
+          /* best-effort */
+        }
       }
     }
-    // Remove the now-empty per-run staging directory.
     if (staged.isNotEmpty) {
       try {
-        await Directory(p.dirname(staged.first.stagedPath))
-            .delete(recursive: true);
-      } catch (_) {/* best-effort */}
+        await Directory(
+          p.dirname(staged.first.stagedPath),
+        ).delete(recursive: true);
+      } catch (_) {
+        /* best-effort */
+      }
     }
   }
 
@@ -213,7 +204,9 @@ class LogService implements ILogService {
       try {
         final runDir = Directory(p.dirname(staged.first.stagedPath));
         if (await runDir.exists()) await runDir.delete(recursive: true);
-      } catch (_) {/* best-effort */}
+      } catch (_) {
+        /* best-effort */
+      }
     }
   }
 
@@ -227,8 +220,8 @@ class LogService implements ILogService {
       throw ArgumentError('Day Number muss >= 1 sein: ${log.dayNumber}');
     }
 
-    // ✅ FIX BUG #3: Prevent logs on archived plants
-    if (plant.phase == PlantPhase.archived) {
+    // Prevent logs on both phase-archived and soft-deleted (archived == true) plants
+    if (plant.archived || plant.phase == PlantPhase.archived) {
       throw ArgumentError(
         'Pflanze "${plant.name}" ist archiviert. '
         'Logs können nicht zu archivierten Pflanzen hinzugefügt werden. '
@@ -424,6 +417,7 @@ class LogService implements ILogService {
     required PlantLog log,
     required Map<int, double> fertilizers,
     required List<String> photoPaths,
+    List<int> photoIdsToDelete = const [],
     PlantPhase? newPhase,
   }) async {
     // ✅ Validate INPUT dayNumber before auto-calculation
@@ -468,10 +462,19 @@ class LogService implements ILogService {
     }
 
     // Korrigierter Log mit richtigem dayNumber & phase
+    final effectivePhase =
+        (log.actionType == ActionType.phaseChange && newPhase != null)
+        ? newPhase
+        : plant.phase;
+    final effectivePhaseDayNumber =
+        (log.actionType == ActionType.phaseChange && newPhase != null)
+        ? 1
+        : phaseDayNumber;
+
     final correctedLog = log.copyWith(
       dayNumber: correctedDayNumber,
-      phase: plant.phase,
-      phaseDayNumber: phaseDayNumber,
+      phase: effectivePhase,
+      phaseDayNumber: effectivePhaseDayNumber,
     );
 
     // Input-Validierung (alles, was den Filesystem-Zustand NICHT prüft, kann
@@ -481,12 +484,6 @@ class LogService implements ILogService {
 
     final db = await _dbHelper.database;
 
-    // ✅ FR-B-014: Photo-Validierung + DB-Write laufen unter einem gemeinsamen
-    // Lock, damit zwei parallele Saves nicht ihre TOCTOU-Fenster verschränken.
-    // ✅ FR-B-005 / QA-004: Photos werden zuerst in ein .staging-Verzeichnis
-    // kopiert. Erst NACH erfolgreichem DB-Commit wird das stagedFile in das
-    // finale Verzeichnis umbenannt; bei DB-Fehlern werden alle Staged-Dateien
-    // wieder weggeräumt – kein Orphan im Dateisystem, kein verwaister DB-Row.
     try {
       return await _photoLock.synchronized(() async {
         if (photoPaths.isNotEmpty) {
@@ -494,118 +491,131 @@ class LogService implements ILogService {
         }
 
         final List<_StagedPhoto> staged = await _stagePhotos(photoPaths);
+        final removedPhotoPaths = <String>[];
 
         PlantLog result;
         try {
           // ALLES in einer Transaction = ACID garantiert
           result = await db.transaction((txn) async {
-        PlantLog savedLog = correctedLog;
+            PlantLog savedLog = correctedLog;
 
-        // 1. Log speichern
-        if (correctedLog.id == null) {
-          final id = await txn.insert('plant_logs', correctedLog.toMap());
-          savedLog = correctedLog.copyWith(id: id);
-        } else {
-          await txn.update(
-            'plant_logs',
-            correctedLog.toMap(),
-            where: 'id = ?',
-            whereArgs: [correctedLog.id],
-          );
-        }
+            // 1. Log speichern
+            if (correctedLog.id == null) {
+              final id = await txn.insert('plant_logs', correctedLog.toMap());
+              savedLog = correctedLog.copyWith(id: id);
+            } else {
+              await txn.update(
+                'plant_logs',
+                correctedLog.toMap(),
+                where: 'id = ?',
+                whereArgs: [correctedLog.id],
+              );
+            }
 
-        final logId = savedLog.id!;
+            final logId = savedLog.id!;
 
-        // 2. Fertilizers speichern (Batch)
-        if (fertilizers.isNotEmpty) {
-          final batch = txn.batch();
+            // 2. Fertilizers speichern/ersetzen (immer alte löschen bei Update!)
+            if (correctedLog.id != null || fertilizers.isNotEmpty) {
+              final batch = txn.batch();
+              batch.delete(
+                'log_fertilizers',
+                where: 'log_id = ?',
+                whereArgs: [logId],
+              );
+              for (final entry in fertilizers.entries) {
+                final logFert = LogFertilizer(
+                  logId: logId,
+                  fertilizerId: entry.key,
+                  amount: entry.value,
+                  unit: 'ml',
+                );
+                batch.insert('log_fertilizers', logFert.toMap());
+              }
+              await batch.commit(noResult: true);
+            }
 
-          // Alte löschen
-          batch.delete(
-            'log_fertilizers',
-            where: 'log_id = ?',
-            whereArgs: [logId],
-          );
+            // 3a. Markierte bestehende Photos atomar innerhalb derselben TX löschen
+            if (photoIdsToDelete.isNotEmpty) {
+              final phPlaceholders = List.filled(
+                photoIdsToDelete.length,
+                '?',
+              ).join(',');
+              final rows = await txn.query(
+                'photos',
+                columns: ['file_path'],
+                where: 'log_id = ? AND id IN ($phPlaceholders)',
+                whereArgs: [logId, ...photoIdsToDelete],
+              );
+              for (final r in rows) {
+                final fp = r['file_path'] as String?;
+                if (fp != null && fp.isNotEmpty) {
+                  removedPhotoPaths.add(fp);
+                }
+              }
+              await txn.delete(
+                'photos',
+                where: 'log_id = ? AND id IN ($phPlaceholders)',
+                whereArgs: [logId, ...photoIdsToDelete],
+              );
+            }
 
-          // Neue einfügen
-          for (final entry in fertilizers.entries) {
-            final logFert = LogFertilizer(
-              logId: logId,
-              fertilizerId: entry.key,
-              amount: entry.value,
-              unit: 'ml',
-            );
-            batch.insert('log_fertilizers', logFert.toMap());
-          }
+            // 3b. Neue Photos speichern (Batch)
+            if (staged.isNotEmpty) {
+              final batch = txn.batch();
+              for (final s in staged) {
+                final photo = Photo(logId: logId, filePath: s.finalPath);
+                batch.insert('photos', photo.toMap());
+              }
+              await batch.commit(noResult: true);
+            }
 
-          await batch.commit(noResult: true);
-        }
+            // 4. Plant Updates (bei TRANSPLANT oder PHASE_CHANGE)
+            if (correctedLog.actionType == ActionType.transplant) {
+              final updatedPlant = plant.copyWith(
+                currentContainerSize: correctedLog.containerSize,
+                currentSystemSize: correctedLog.systemReservoirSize,
+              );
+              await txn.update(
+                'plants',
+                updatedPlant.toMap(),
+                where: 'id = ?',
+                whereArgs: [plant.id],
+              );
+            }
 
-        // 3. Photos speichern (Batch) – nutzt den FINALEN Pfad (wird nach
-        // erfolgreicher Transaktion durch rename(staged → final) erreicht).
-        if (staged.isNotEmpty) {
-          final batch = txn.batch();
-          for (final s in staged) {
-            final photo = Photo(logId: logId, filePath: s.finalPath);
-            batch.insert('photos', photo.toMap());
-          }
-          await batch.commit(noResult: true);
-        }
+            if (correctedLog.actionType == ActionType.phaseChange &&
+                newPhase != null) {
+              final updatedPlant = plant.copyWith(
+                phase: newPhase,
+                phaseStartDate: correctedLog.logDate,
+              );
+              await txn.update(
+                'plants',
+                updatedPlant.toMap(),
+                where: 'id = ?',
+                whereArgs: [plant.id],
+              );
 
-        // 4. Plant Updates (bei TRANSPLANT oder PHASE_CHANGE)
-        if (correctedLog.actionType == ActionType.transplant) {
-          final updatedPlant = plant.copyWith(
-            currentContainerSize: correctedLog.containerSize,
-            currentSystemSize: correctedLog.systemReservoirSize,
-          );
-          await txn.update(
-            'plants',
-            updatedPlant.toMap(),
-            where: 'id = ?',
-            whereArgs: [plant.id],
-          );
-        }
+              await _updatePlantPhaseDate(
+                txn,
+                plant.id!,
+                newPhase,
+                correctedLog.logDate,
+              );
+            }
 
-        if (correctedLog.actionType == ActionType.phaseChange &&
-            newPhase != null) {
-          final updatedPlant = plant.copyWith(
-            phase: newPhase,
-            phaseStartDate: correctedLog.logDate,
-          );
-          await txn.update(
-            'plants',
-            updatedPlant.toMap(),
-            where: 'id = ?',
-            whereArgs: [plant.id],
-          );
-
-          // ✅ FIX #1: Update phase-specific dates (vegDate, bloomDate, harvestDate)
-          await _updatePlantPhaseDate(
-            txn,
-            plant.id!,
-            newPhase,
-            correctedLog.logDate,
-          );
-        }
-
-        return savedLog;
-      });
+            return savedLog;
+          });
         } catch (_) {
-          // DB-Insert ist gescheitert – staged Photos wieder weg, sonst
-          // entstehen Orphan-Dateien ohne dazugehörigen DB-Row.
           await _cleanupStaged(staged);
           rethrow;
         }
 
-        // Erst NACH erfolgreichem DB-Commit: staging → final. Rename ist
-        // (auf gleicher Partition) atomar – kein halber Zustand möglich.
         await _commitStaged(staged);
+        await _unlinkUnreferencedPhotos(db, removedPhotoPaths);
         return result;
       });
     } catch (e) {
-      // Bessere Fehlerbehandlung. ArgumentErrors aus der Validierung dürfen
-      // nicht in eine generische Exception verpackt werden, damit Aufrufer
-      // sie weiterhin erkennen können.
       if (e is ArgumentError) rethrow;
       throw Exception('Fehler beim Speichern des Logs: $e');
     }
@@ -658,238 +668,247 @@ class LogService implements ILogService {
         final List<_StagedPhoto> staged = await _stagePhotos(photoPaths);
 
         try {
-        await db.transaction((txn) async {
-        final logBatch = txn.batch();
+          await db.transaction((txn) async {
+            final logBatch = txn.batch();
 
-        // ✅ FIX: Lade alle Pflanzen um seedDate und name zu bekommen
-        final plantMaps = await txn.query(
-          'plants',
-          where: 'id IN (${plantIds.map((_) => '?').join(',')})',
-          whereArgs: plantIds,
-        );
-
-        // ✅ FIX: Erstelle Maps für seedDate und name
-        final plantSeedDates = <int, DateTime>{};
-        final plantNames = <int, String>{};
-        for (final plantMap in plantMaps) {
-          final plantId = plantMap['id'] as int;
-          plantNames[plantId] = plantMap['name'] as String;
-
-          final seedDateStr = plantMap['seed_date'] as String?;
-          if (seedDateStr != null) {
-            // ✅ HIGH FIX: Use SafeParsers to prevent crashes from corrupted DB data
-            plantSeedDates[plantId] = SafeParsers.parseDateTime(
-              seedDateStr,
-              fallback: DateTime.now(),
-              context: 'PlantSeedDate',
+            // ✅ FIX: Lade alle Pflanzen um seedDate und name zu bekommen
+            final plantMaps = await txn.query(
+              'plants',
+              where: 'id IN (${plantIds.map((_) => '?').join(',')})',
+              whereArgs: plantIds,
             );
-          }
-        }
 
-        // ✅ FIX BUG #3: Validiere dass keine archivierten Pflanzen dabei sind
-        for (final plantMap in plantMaps) {
-          final plantId = plantMap['id'] as int;
-          final plantName = plantNames[plantId] ?? 'Unknown';
-          final phase = plantMap['phase'] as String;
+            // ✅ FIX: Erstelle Maps für seedDate und name
+            final plantSeedDates = <int, DateTime>{};
+            final plantNames = <int, String>{};
+            for (final plantMap in plantMaps) {
+              final plantId = plantMap['id'] as int;
+              plantNames[plantId] = plantMap['name'] as String;
 
-          if (phase.toUpperCase() == 'ARCHIVED') {
-            throw ArgumentError(
-              'Pflanze "$plantName" ist archiviert. '
-              'Logs können nicht zu archivierten Pflanzen hinzugefügt werden.',
-            );
-          }
-        }
+              final seedDateStr = plantMap['seed_date'] as String?;
+              if (seedDateStr != null) {
+                // ✅ HIGH FIX: Use SafeParsers to prevent crashes from corrupted DB data
+                plantSeedDates[plantId] = SafeParsers.parseDateTime(
+                  seedDateStr,
+                  fallback: DateTime.now(),
+                  context: 'PlantSeedDate',
+                );
+              }
+            }
 
-        // ✅ FIX BUG #4: Validiere Datum mit besseren Fehlermeldungen
-        final logDay = DateTime(logDate.year, logDate.month, logDate.day);
-        for (final entry in plantSeedDates.entries) {
-          final plantId = entry.key;
-          final plantName = plantNames[plantId] ?? 'Unknown';
-          final seedDay = DateTime(
-            entry.value.year,
-            entry.value.month,
-            entry.value.day,
-          );
+            // ✅ FIX BUG #3: Validiere dass keine archivierten Pflanzen dabei sind
+            for (final plantMap in plantMaps) {
+              final plantId = plantMap['id'] as int;
+              final plantName = plantNames[plantId] ?? 'Unknown';
+              final phase = plantMap['phase'] as String;
+              final isArchived = ((plantMap['archived'] as int?) ?? 0) != 0;
 
-          if (logDay.isBefore(seedDay)) {
-            throw ArgumentError(
-              'Log-Datum liegt vor dem Pflanz-Datum für Pflanze "$plantName" (#$plantId)',
-            );
-          }
-        }
+              if (isArchived || phase.toUpperCase() == 'ARCHIVED') {
+                throw ArgumentError(
+                  'Pflanze "$plantName" ist archiviert. '
+                  'Logs können nicht zu archivierten Pflanzen hinzugefügt werden.',
+                );
+              }
+            }
 
-        // 1. Logs für alle Pflanzen erstellen (Batch)
-        for (final plantId in plantIds) {
-          // Lade Pflanze für Phase-Info
-          // ✅ FIX: Add orElse to prevent StateError crash
-          final plantMap = plantMaps.firstWhere(
-            (p) => p['id'] == plantId,
-            orElse: () => throw Exception('Plant not found: $plantId'),
-          );
-          final plantPhase = PlantPhase.values.byName(
-            plantMap['phase'].toString().toLowerCase(),
-          );
-
-          // ✅ FIX: Berechne dayNumber individuell pro Pflanze!
-          int dayNumber = 1;
-          final seedDate = plantSeedDates[plantId];
-          if (seedDate != null) {
-            // ✅ Nur Datums-Teil vergleichen (ohne Uhrzeit!)
+            // ✅ FIX BUG #4: Validiere Datum mit besseren Fehlermeldungen
             final logDay = DateTime(logDate.year, logDate.month, logDate.day);
-            final seedDay = DateTime(
-              seedDate.year,
-              seedDate.month,
-              seedDate.day,
-            );
+            for (final entry in plantSeedDates.entries) {
+              final plantId = entry.key;
+              final plantName = plantNames[plantId] ?? 'Unknown';
+              final seedDay = DateTime(
+                entry.value.year,
+                entry.value.month,
+                entry.value.day,
+              );
 
-            dayNumber = logDay.difference(seedDay).inDays + 1;
-
-            // ✅ CRITICAL FIX: Enforce reasonable bounds (10 years max grow cycle)
-            const maxReasonableDays = 3650; // 10 years
-            if (dayNumber < 1) {
-              AppLogger.warning(
-                'LogService',
-                'Log date before seed date, clamping to day 1',
-              );
-              dayNumber = 1;
-            } else if (dayNumber > maxReasonableDays) {
-              AppLogger.error(
-                'LogService',
-                'Day number too large ($dayNumber). Check seed date (${seedDate.toIso8601String()}) vs log date (${logDate.toIso8601String()})',
-              );
-              throw ArgumentError(
-                'Day number too large ($dayNumber). Please check seed date vs log date.',
-              );
+              if (logDay.isBefore(seedDay)) {
+                throw ArgumentError(
+                  'Log-Datum liegt vor dem Pflanz-Datum für Pflanze "$plantName" (#$plantId)',
+                );
+              }
             }
-          }
 
-          // ✅ v13: phaseDayNumber berechnen
-          // Use phase-specific date instead of deprecated phase_start_date
-          int? phaseDayNumber;
-          String? phaseStartDateStr;
-
-          switch (plantPhase) {
-            case PlantPhase.veg:
-              phaseStartDateStr =
-                  plantMap['veg_date'] as String? ??
-                  plantMap['phase_start_date'] as String?;
-              break;
-            case PlantPhase.bloom:
-              phaseStartDateStr =
-                  plantMap['bloom_date'] as String? ??
-                  plantMap['phase_start_date'] as String?;
-              break;
-            case PlantPhase.harvest:
-              phaseStartDateStr =
-                  plantMap['harvest_date'] as String? ??
-                  plantMap['phase_start_date'] as String?;
-              break;
-            case PlantPhase.seedling:
-            case PlantPhase.archived:
-            case PlantPhase.unknown:
-              phaseStartDateStr =
-                  plantMap['seed_date'] as String? ??
-                  plantMap['phase_start_date'] as String?;
-              break;
-          }
-
-          if (phaseStartDateStr != null) {
-            // ✅ HIGH FIX: Use SafeParsers to prevent crashes from corrupted DB data
-            final phaseStartDate = SafeParsers.parseDateTime(
-              phaseStartDateStr,
-              fallback: logDate,
-              context: 'PhaseStartDate',
-            );
-            phaseDayNumber = Validators.calculateDayNumber(
-              logDate,
-              phaseStartDate,
-            );
-          }
-
-          final log = PlantLog(
-            plantId: plantId,
-            dayNumber: dayNumber, // ✅ Individuell berechnet!
-            logDate: logDate,
-            actionType: actionType,
-            phase: plantPhase, // ✅ v13
-            phaseDayNumber: phaseDayNumber, // ✅ v13
-            waterAmount: waterAmount,
-            phIn: phIn,
-            ecIn: ecIn,
-            phOut: phOut,
-            ecOut: ecOut,
-            temperature: temperature,
-            humidity: humidity,
-            runoff: runoff,
-            cleanse: cleanse,
-            note: note,
-          );
-          logBatch.insert('plant_logs', log.toMap());
-        }
-
-        final logResults = await logBatch.commit();
-
-        // IDs sammeln
-        for (final result in logResults) {
-          if (result is int) {
-            createdLogIds.add(result);
-          }
-        }
-
-        // 2. Fertilizers für alle Logs (Batch)
-        if (fertilizers.isNotEmpty && createdLogIds.isNotEmpty) {
-          final fertBatch = txn.batch();
-
-          for (final logId in createdLogIds) {
-            for (final entry in fertilizers.entries) {
-              final logFert = LogFertilizer(
-                logId: logId,
-                fertilizerId: entry.key,
-                amount: entry.value,
-                unit: 'ml',
+            // 1. Logs für alle Pflanzen erstellen (Batch)
+            for (final plantId in plantIds) {
+              // Lade Pflanze für Phase-Info
+              // ✅ FIX: Add orElse to prevent StateError crash
+              final plantMap = plantMaps.firstWhere(
+                (p) => p['id'] == plantId,
+                orElse: () => throw Exception('Plant not found: $plantId'),
               );
-              fertBatch.insert('log_fertilizers', logFert.toMap());
+              final plantPhase = PlantPhase.values.byName(
+                plantMap['phase'].toString().toLowerCase(),
+              );
+
+              // ✅ FIX: Berechne dayNumber individuell pro Pflanze!
+              int dayNumber = 1;
+              final seedDate = plantSeedDates[plantId];
+              if (seedDate != null) {
+                // ✅ Nur Datums-Teil vergleichen (ohne Uhrzeit!)
+                final logDay = DateTime(
+                  logDate.year,
+                  logDate.month,
+                  logDate.day,
+                );
+                final seedDay = DateTime(
+                  seedDate.year,
+                  seedDate.month,
+                  seedDate.day,
+                );
+
+                dayNumber = logDay.difference(seedDay).inDays + 1;
+
+                // ✅ CRITICAL FIX: Enforce reasonable bounds (10 years max grow cycle)
+                const maxReasonableDays = 3650; // 10 years
+                if (dayNumber < 1) {
+                  AppLogger.warning(
+                    'LogService',
+                    'Log date before seed date, clamping to day 1',
+                  );
+                  dayNumber = 1;
+                } else if (dayNumber > maxReasonableDays) {
+                  AppLogger.error(
+                    'LogService',
+                    'Day number too large ($dayNumber). Check seed date (${seedDate.toIso8601String()}) vs log date (${logDate.toIso8601String()})',
+                  );
+                  throw ArgumentError(
+                    'Day number too large ($dayNumber). Please check seed date vs log date.',
+                  );
+                }
+              }
+
+              // ✅ v13: phaseDayNumber berechnen
+              // Use phase-specific date instead of deprecated phase_start_date
+              int? phaseDayNumber;
+              String? phaseStartDateStr;
+
+              switch (plantPhase) {
+                case PlantPhase.veg:
+                  phaseStartDateStr =
+                      plantMap['veg_date'] as String? ??
+                      plantMap['phase_start_date'] as String?;
+                  break;
+                case PlantPhase.bloom:
+                  phaseStartDateStr =
+                      plantMap['bloom_date'] as String? ??
+                      plantMap['phase_start_date'] as String?;
+                  break;
+                case PlantPhase.harvest:
+                  phaseStartDateStr =
+                      plantMap['harvest_date'] as String? ??
+                      plantMap['phase_start_date'] as String?;
+                  break;
+                case PlantPhase.seedling:
+                case PlantPhase.archived:
+                case PlantPhase.unknown:
+                  phaseStartDateStr =
+                      plantMap['seed_date'] as String? ??
+                      plantMap['phase_start_date'] as String?;
+                  break;
+              }
+
+              if (phaseStartDateStr != null) {
+                // ✅ HIGH FIX: Use SafeParsers to prevent crashes from corrupted DB data
+                final phaseStartDate = SafeParsers.parseDateTime(
+                  phaseStartDateStr,
+                  fallback: logDate,
+                  context: 'PhaseStartDate',
+                );
+                phaseDayNumber = Validators.calculateDayNumber(
+                  logDate,
+                  phaseStartDate,
+                );
+              }
+
+              final log = PlantLog(
+                plantId: plantId,
+                dayNumber: dayNumber, // ✅ Individuell berechnet!
+                logDate: logDate,
+                actionType: actionType,
+                phase: plantPhase, // ✅ v13
+                phaseDayNumber: phaseDayNumber, // ✅ v13
+                waterAmount: waterAmount,
+                phIn: phIn,
+                ecIn: ecIn,
+                phOut: phOut,
+                ecOut: ecOut,
+                temperature: temperature,
+                humidity: humidity,
+                runoff: runoff,
+                cleanse: cleanse,
+                note: note,
+              );
+              logBatch.insert('plant_logs', log.toMap());
             }
-          }
 
-          await fertBatch.commit(noResult: true);
-        }
+            final logResults = await logBatch.commit();
 
-        // 3. Photos für alle Logs (Batch) – die finalen Pfade kommen aus dem
-        // Staging-Step weiter oben. Jeder Bulk-Plant teilt sich die gleichen
-        // physischen Dateien (gleiche file_path-Werte für mehrere log_ids ist
-        // gewolltes Bulk-Verhalten und existiert in dieser Codebase bereits).
-        if (staged.isNotEmpty && createdLogIds.isNotEmpty) {
-          final photoBatch = txn.batch();
-
-          for (final logId in createdLogIds) {
-            for (final s in staged) {
-              final photo = Photo(logId: logId, filePath: s.finalPath);
-              photoBatch.insert('photos', photo.toMap());
+            // IDs sammeln
+            for (final result in logResults) {
+              if (result is int) {
+                createdLogIds.add(result);
+              }
             }
-          }
 
-          await photoBatch.commit(noResult: true);
-        }
+            // 2. Fertilizers für alle Logs (Batch)
+            if (fertilizers.isNotEmpty && createdLogIds.isNotEmpty) {
+              final fertBatch = txn.batch();
 
-        // 4. Phase Change für alle Pflanzen
-        if (actionType == ActionType.phaseChange && newPhase != null) {
-          final plantBatch = txn.batch();
+              for (final logId in createdLogIds) {
+                for (final entry in fertilizers.entries) {
+                  final logFert = LogFertilizer(
+                    logId: logId,
+                    fertilizerId: entry.key,
+                    amount: entry.value,
+                    unit: 'ml',
+                  );
+                  fertBatch.insert('log_fertilizers', logFert.toMap());
+                }
+              }
 
-          for (final plantId in plantIds) {
-            plantBatch.rawUpdate(
-              'UPDATE plants SET phase = ?, phase_start_date = ? WHERE id = ?',
-              [newPhase.name.toUpperCase(), logDate.toIso8601String(), plantId],
-            );
+              await fertBatch.commit(noResult: true);
+            }
 
-            // ✅ FIX #1: Update phase-specific dates (vegDate, bloomDate, harvestDate)
-            // Must be done individually (not in batch) to check existing dates
-            await _updatePlantPhaseDate(txn, plantId, newPhase, logDate);
-          }
+            // 3. Photos für alle Logs (Batch) – die finalen Pfade kommen aus dem
+            // Staging-Step weiter oben. Jeder Bulk-Plant teilt sich die gleichen
+            // physischen Dateien (gleiche file_path-Werte für mehrere log_ids ist
+            // gewolltes Bulk-Verhalten und existiert in dieser Codebase bereits).
+            if (staged.isNotEmpty && createdLogIds.isNotEmpty) {
+              final photoBatch = txn.batch();
 
-          await plantBatch.commit(noResult: true);
-        }
-      });
+              for (final logId in createdLogIds) {
+                for (final s in staged) {
+                  final photo = Photo(logId: logId, filePath: s.finalPath);
+                  photoBatch.insert('photos', photo.toMap());
+                }
+              }
+
+              await photoBatch.commit(noResult: true);
+            }
+
+            // 4. Phase Change für alle Pflanzen
+            if (actionType == ActionType.phaseChange && newPhase != null) {
+              final plantBatch = txn.batch();
+
+              for (final plantId in plantIds) {
+                plantBatch.rawUpdate(
+                  'UPDATE plants SET phase = ?, phase_start_date = ? WHERE id = ?',
+                  [
+                    newPhase.name.toUpperCase(),
+                    logDate.toIso8601String(),
+                    plantId,
+                  ],
+                );
+
+                // ✅ FIX #1: Update phase-specific dates (vegDate, bloomDate, harvestDate)
+                // Must be done individually (not in batch) to check existing dates
+                await _updatePlantPhaseDate(txn, plantId, newPhase, logDate);
+              }
+
+              await plantBatch.commit(noResult: true);
+            }
+          });
         } catch (_) {
           // DB-Fehler → staged Photos sofort weg, damit kein Orphan zurück-
           // bleibt. Anschliessend Original-Fehler weiterreichen.
@@ -1076,34 +1095,43 @@ class LogService implements ILogService {
     }
   }
 
-  /// Log löschen (mit allen Relationen)
-  /// Löscht Log und alle zugehörigen Relationen
+  /// Log löschen (mit allen Relationen + Post-Commit-Cleanup verwaister Foto-Dateien)
   @override
   Future<void> deleteLog(int logId) async {
     try {
       final db = await _dbHelper.database;
+      final candidatePhotoPaths = <String>[];
 
       await db.transaction((txn) async {
-        // ✅ Explicitly delete related records first (instead of relying on CASCADE)
-        // Delete fertilizers
+        final photoRows = await txn.query(
+          'photos',
+          columns: ['file_path'],
+          where: 'log_id = ?',
+          whereArgs: [logId],
+        );
+        for (final row in photoRows) {
+          final fp = row['file_path'] as String?;
+          if (fp != null && fp.isNotEmpty) {
+            candidatePhotoPaths.add(fp);
+          }
+        }
+
         await txn.delete(
           'log_fertilizers',
           where: 'log_id = ?',
           whereArgs: [logId],
         );
-
-        // Delete photos
         await txn.delete('photos', where: 'log_id = ?', whereArgs: [logId]);
-
-        // Finally delete the log itself
         await txn.delete('plant_logs', where: 'id = ?', whereArgs: [logId]);
       });
+
+      await _unlinkUnreferencedPhotos(db, candidatePhotoPaths);
     } catch (e) {
       throw Exception('Fehler beim Löschen des Logs: $e');
     }
   }
 
-  /// Mehrere Logs löschen (Batch)
+  /// Mehrere Logs löschen (Batch + Post-Commit-Cleanup verwaister Foto-Dateien)
   @override
   Future<void> deleteLogs(List<int> logIds) async {
     if (logIds.isEmpty) return;
@@ -1111,32 +1139,72 @@ class LogService implements ILogService {
     try {
       final db = await _dbHelper.database;
       final placeholders = List.filled(logIds.length, '?').join(',');
+      final candidatePhotoPaths = <String>[];
 
       await db.transaction((txn) async {
-        // ✅ Explicitly delete related records first (instead of relying on CASCADE)
-        // Delete fertilizers
+        final photoRows = await txn.query(
+          'photos',
+          columns: ['file_path'],
+          where: 'log_id IN ($placeholders)',
+          whereArgs: logIds,
+        );
+        for (final row in photoRows) {
+          final fp = row['file_path'] as String?;
+          if (fp != null && fp.isNotEmpty) {
+            candidatePhotoPaths.add(fp);
+          }
+        }
+
         await txn.delete(
           'log_fertilizers',
           where: 'log_id IN ($placeholders)',
           whereArgs: logIds,
         );
-
-        // Delete photos
         await txn.delete(
           'photos',
           where: 'log_id IN ($placeholders)',
           whereArgs: logIds,
         );
-
-        // Finally delete the logs
         await txn.delete(
           'plant_logs',
           where: 'id IN ($placeholders)',
           whereArgs: logIds,
         );
       });
+
+      await _unlinkUnreferencedPhotos(db, candidatePhotoPaths);
     } catch (e) {
       throw Exception('Fehler beim Löschen der Logs: $e');
+    }
+  }
+
+  /// Deletes physical photo files ONLY after DB commit and ONLY if no other
+  /// `photos` row references the same `file_path` (safe for shared bulk-log photos!).
+  Future<void> _unlinkUnreferencedPhotos(
+    Database db,
+    List<String> filePaths,
+  ) async {
+    if (filePaths.isEmpty) return;
+    for (final filePath in filePaths.toSet()) {
+      try {
+        final countRes = await db.rawQuery(
+          'SELECT COUNT(*) FROM photos WHERE file_path = ?',
+          [filePath],
+        );
+        final remainingRefs = Sqflite.firstIntValue(countRes) ?? 0;
+        if (remainingRefs == 0) {
+          final f = File(filePath);
+          if (await f.exists()) {
+            await f.delete();
+          }
+        }
+      } catch (e) {
+        AppLogger.warning(
+          'LogService',
+          'Could not unlink unreferenced photo file',
+          e,
+        );
+      }
     }
   }
 }

@@ -27,6 +27,7 @@ import 'package:growlog_app/database/migrations/scripts/migration_v41.dart';
 import 'package:growlog_app/database/migrations/scripts/migration_v42.dart';
 import 'package:growlog_app/database/migrations/scripts/migration_v43.dart';
 import 'package:growlog_app/database/migrations/scripts/migration_v44.dart';
+import 'package:growlog_app/database/migrations/scripts/migration_v45.dart';
 
 /// All migrations in chronological order
 ///
@@ -128,6 +129,9 @@ final List<Migration> allMigrations = [
 
   // v44: RDWC archived_at TEXT for race-Limbo prevention (M4)
   migrationV44,
+
+  // v45: Hardening: heal legacy schema drift, partial room unique index, fertilizer_set_items indexes
+  migrationV45,
 ];
 
 /// Get the latest migration version

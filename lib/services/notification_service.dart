@@ -30,10 +30,9 @@ class NotificationService implements INotificationService {
   static bool get _isSupportedPlatform =>
       !kIsWeb && (Platform.isAndroid || Platform.isIOS);
 
+  String? _pendingTimezoneOverride;
+
   /// Initialize notification service.
-  ///
-  /// Thread-safe: concurrent callers all await the same underlying Future,
-  /// so the initialization body runs exactly once even under parallel calls.
   @override
   Future<void> initialize() {
     _initFuture ??= _initializeInternal();
@@ -55,26 +54,40 @@ class NotificationService implements INotificationService {
     _platformSupported = true;
 
     try {
-      // Initialize timezone with device's actual timezone
-      // ✅ FIX: Detect device timezone instead of hardcoding Europe/Berlin
       tz.initializeTimeZones();
-      try {
-        final String deviceTimezone = await FlutterTimezone.getLocalTimezone();
-        tz.setLocalLocation(tz.getLocation(deviceTimezone));
-        AppLogger.info(
-          'NotificationService',
-          'Using device timezone: $deviceTimezone',
-        );
-      } catch (e) {
-        // Fallback to default if detection fails
-        tz.setLocalLocation(tz.getLocation(NotificationConfig.defaultTimezone));
-        AppLogger.warning(
-          'NotificationService',
-          'Timezone detection failed, using default: ${NotificationConfig.defaultTimezone}',
-        );
+      if (_pendingTimezoneOverride != null &&
+          _pendingTimezoneOverride!.isNotEmpty) {
+        try {
+          tz.setLocalLocation(tz.getLocation(_pendingTimezoneOverride!));
+          AppLogger.info(
+            'NotificationService',
+            'Applied pending timezone override: $_pendingTimezoneOverride',
+          );
+        } catch (e) {
+          tz.setLocalLocation(
+            tz.getLocation(NotificationConfig.defaultTimezone),
+          );
+        }
+      } else {
+        try {
+          final String deviceTimezone =
+              await FlutterTimezone.getLocalTimezone();
+          tz.setLocalLocation(tz.getLocation(deviceTimezone));
+          AppLogger.info(
+            'NotificationService',
+            'Using device timezone: $deviceTimezone',
+          );
+        } catch (e) {
+          tz.setLocalLocation(
+            tz.getLocation(NotificationConfig.defaultTimezone),
+          );
+          AppLogger.warning(
+            'NotificationService',
+            'Timezone detection failed, using default: ${NotificationConfig.defaultTimezone}',
+          );
+        }
       }
 
-      // ✅ FIX: Add iOS initialization settings
       const androidSettings = AndroidInitializationSettings(
         '@mipmap/ic_launcher',
       );
@@ -97,27 +110,27 @@ class NotificationService implements INotificationService {
       _initialized = true;
       AppLogger.info('NotificationService', 'Initialized successfully');
     } catch (e) {
+      // Clear cached _initFuture so subsequent initialize() calls can retry!
+      _initFuture = null;
       AppLogger.error('NotificationService', 'Initialization failed', e);
     }
   }
 
   /// Apply a user-supplied timezone override for notification scheduling.
-  ///
-  /// Call this whenever the user saves settings with a non-null
-  /// [notificationTimezone]. Pass null to revert to the device timezone.
-  /// Safe to call before [initialize] completes — will be a no-op on
-  /// unsupported platforms or if timezone data is not yet loaded.
+  @override
   void applyTimezoneOverride(String? ianaTimezone) {
-    if (!_platformSupported) return;
+    _pendingTimezoneOverride = (ianaTimezone != null && ianaTimezone.isNotEmpty)
+        ? ianaTimezone
+        : null;
+    if (!_isSupportedPlatform || !_initialized) return;
     try {
-      if (ianaTimezone != null && ianaTimezone.isNotEmpty) {
-        tz.setLocalLocation(tz.getLocation(ianaTimezone));
+      if (_pendingTimezoneOverride != null) {
+        tz.setLocalLocation(tz.getLocation(_pendingTimezoneOverride!));
         AppLogger.info(
           'NotificationService',
-          'Timezone override applied: $ianaTimezone',
+          'Timezone override applied: $_pendingTimezoneOverride',
         );
       } else {
-        // Revert to device timezone (fire-and-forget, applyTimezoneOverride is sync)
         unawaited(_revertToDeviceTimezone());
       }
     } catch (e) {
@@ -132,9 +145,15 @@ class NotificationService implements INotificationService {
     try {
       final deviceTz = await FlutterTimezone.getLocalTimezone();
       tz.setLocalLocation(tz.getLocation(deviceTz));
-      AppLogger.info('NotificationService', 'Timezone reverted to device timezone: $deviceTz');
+      AppLogger.info(
+        'NotificationService',
+        'Timezone reverted to device timezone: $deviceTz',
+      );
     } catch (e) {
-      AppLogger.warning('NotificationService', 'Could not revert to device timezone: $e');
+      AppLogger.warning(
+        'NotificationService',
+        'Could not revert to device timezone: $e',
+      );
     }
   }
 
@@ -323,7 +342,7 @@ class NotificationService implements INotificationService {
         );
       }
 
-      final scheduledDate = tz.TZDateTime(
+      var scheduledDate = tz.TZDateTime(
         tz.local,
         nextWatering.year,
         nextWatering.month,
@@ -332,13 +351,9 @@ class NotificationService implements INotificationService {
         minute,
       );
 
-      // Skip if in the past
-      if (scheduledDate.isBefore(tz.TZDateTime.now(tz.local))) {
-        AppLogger.debug(
-          'NotificationService',
-          'Skipping past date for plant $plantId',
-        );
-        return;
+      final nowTz = tz.TZDateTime.now(tz.local);
+      if (!scheduledDate.isAfter(nowTz)) {
+        scheduledDate = _nextUpcomingSlot(nowTz, hour, minute);
       }
 
       // ✅ AUDIT FIX: Magic numbers extracted to NotificationConfig
@@ -392,7 +407,6 @@ class NotificationService implements INotificationService {
       final nextFertilizing = lastFertilizing.add(Duration(days: intervalDays));
       final timeParts = notificationTime.split(':');
 
-      // ✅ FIX: Proper time validation with range checks
       if (timeParts.length < 2) {
         AppLogger.error(
           'NotificationService',
@@ -404,7 +418,6 @@ class NotificationService implements INotificationService {
       final hour = int.tryParse(timeParts[0]);
       final minute = int.tryParse(timeParts[1]);
 
-      // ✅ FIX: Validate time ranges (0-23 hours, 0-59 minutes)
       if (hour == null ||
           minute == null ||
           hour < 0 ||
@@ -420,7 +433,7 @@ class NotificationService implements INotificationService {
         );
       }
 
-      final scheduledDate = tz.TZDateTime(
+      var scheduledDate = tz.TZDateTime(
         tz.local,
         nextFertilizing.year,
         nextFertilizing.month,
@@ -429,11 +442,11 @@ class NotificationService implements INotificationService {
         minute,
       );
 
-      if (scheduledDate.isBefore(tz.TZDateTime.now(tz.local))) {
-        return;
+      final nowTz = tz.TZDateTime.now(tz.local);
+      if (!scheduledDate.isAfter(nowTz)) {
+        scheduledDate = _nextUpcomingSlot(nowTz, hour, minute);
       }
 
-      // ✅ AUDIT FIX: Magic numbers extracted to NotificationConfig
       await _notifications.zonedSchedule(
         NotificationConfig.getFertilizingNotificationId(plantId),
         '🌿 Zeit zum Düngen!',
@@ -484,7 +497,6 @@ class NotificationService implements INotificationService {
       final nextPhoto = lastPhoto.add(Duration(days: intervalDays));
       final timeParts = notificationTime.split(':');
 
-      // ✅ FIX: Proper time validation with range checks
       if (timeParts.length < 2) {
         AppLogger.error(
           'NotificationService',
@@ -496,7 +508,6 @@ class NotificationService implements INotificationService {
       final hour = int.tryParse(timeParts[0]);
       final minute = int.tryParse(timeParts[1]);
 
-      // ✅ FIX: Validate time ranges (0-23 hours, 0-59 minutes)
       if (hour == null ||
           minute == null ||
           hour < 0 ||
@@ -512,7 +523,7 @@ class NotificationService implements INotificationService {
         );
       }
 
-      final scheduledDate = tz.TZDateTime(
+      var scheduledDate = tz.TZDateTime(
         tz.local,
         nextPhoto.year,
         nextPhoto.month,
@@ -521,11 +532,11 @@ class NotificationService implements INotificationService {
         minute,
       );
 
-      if (scheduledDate.isBefore(tz.TZDateTime.now(tz.local))) {
-        return;
+      final nowTz = tz.TZDateTime.now(tz.local);
+      if (!scheduledDate.isAfter(nowTz)) {
+        scheduledDate = _nextUpcomingSlot(nowTz, hour, minute);
       }
 
-      // ✅ AUDIT FIX: Magic numbers extracted to NotificationConfig
       await _notifications.zonedSchedule(
         NotificationConfig.getPhotoNotificationId(plantId),
         '📸 Foto-Erinnerung',
@@ -723,6 +734,21 @@ class NotificationService implements INotificationService {
   // ============================================================
   // PRIVATE HELPERS
   // ============================================================
+
+  tz.TZDateTime _nextUpcomingSlot(tz.TZDateTime now, int hour, int minute) {
+    var candidate = tz.TZDateTime(
+      tz.local,
+      now.year,
+      now.month,
+      now.day,
+      hour,
+      minute,
+    );
+    if (!candidate.isAfter(now)) {
+      candidate = candidate.add(const Duration(days: 1));
+    }
+    return candidate;
+  }
 
   NotificationDetails _notificationDetails() {
     // ✅ FIX: Add iOS notification details for cross-platform support

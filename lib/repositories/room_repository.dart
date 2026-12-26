@@ -135,57 +135,96 @@ class RoomRepository with RepositoryErrorHandler implements IRoomRepository {
     }
   }
 
+  Future<Map<String, int>> _queryUsageDetails(
+    DatabaseExecutor executor,
+    int id, {
+    required bool includeArchivedPlants,
+  }) async {
+    final plantSql = includeArchivedPlants
+        ? '''
+          SELECT COUNT(*) FROM plants p
+          LEFT JOIN grows g ON p.grow_id = g.id
+          WHERE p.room_id = ? OR (p.grow_id IS NOT NULL AND g.room_id = ?)
+          '''
+        : '''
+          SELECT COUNT(*) FROM plants p
+          LEFT JOIN grows g ON p.grow_id = g.id
+          WHERE (p.room_id = ? OR (p.grow_id IS NOT NULL AND g.room_id = ?))
+            AND p.archived = 0
+          ''';
+
+    final plants =
+        Sqflite.firstIntValue(await executor.rawQuery(plantSql, [id, id])) ?? 0;
+
+    final grows =
+        Sqflite.firstIntValue(
+          await executor.rawQuery(
+            'SELECT COUNT(*) FROM grows WHERE room_id = ?',
+            [id],
+          ),
+        ) ??
+        0;
+
+    final hardware =
+        Sqflite.firstIntValue(
+          await executor.rawQuery(
+            'SELECT COUNT(*) FROM hardware WHERE room_id = ?',
+            [id],
+          ),
+        ) ??
+        0;
+
+    final rdwcSystems =
+        Sqflite.firstIntValue(
+          await executor.rawQuery(
+            'SELECT COUNT(*) FROM rdwc_systems WHERE room_id = ?',
+            [id],
+          ),
+        ) ??
+        0;
+
+    return {
+      'plants': plants,
+      'grows': grows,
+      'hardware': hardware,
+      'rdwc_systems': rdwcSystems,
+    };
+  }
+
+  String _formatRoomConflictMessage(Map<String, int> usage) {
+    final parts = <String>[];
+    if ((usage['plants'] ?? 0) > 0) {
+      parts.add('${usage['plants']} Pflanze${usage['plants']! > 1 ? 'n' : ''}');
+    }
+    if ((usage['grows'] ?? 0) > 0) {
+      parts.add('${usage['grows']} Grow${usage['grows']! > 1 ? 's' : ''}');
+    }
+    if ((usage['hardware'] ?? 0) > 0) {
+      parts.add(
+        '${usage['hardware']} Hardware-Gerät${usage['hardware']! > 1 ? 'e' : ''}',
+      );
+    }
+    if ((usage['rdwc_systems'] ?? 0) > 0) {
+      parts.add(
+        '${usage['rdwc_systems']} RDWC-System${usage['rdwc_systems']! > 1 ? 'e' : ''}',
+      );
+    }
+    return 'Raum kann nicht gelöscht werden. '
+        'Er enthält noch ${parts.join(', ')}. '
+        'Bitte verschieben oder löschen Sie diese Elemente zuerst.';
+  }
+
   /// Prüft ob Raum in Verwendung ist
   @override
   Future<bool> isInUse(int id) async {
     try {
       final db = await _dbHelper.database;
-
-      // Check plants (direkt via room_id ODER indirekt via grow.room_id)
-      final plantCount =
-          Sqflite.firstIntValue(
-            await db.rawQuery(
-              '''
-              SELECT COUNT(*) FROM plants p
-              LEFT JOIN grows g ON p.grow_id = g.id
-              WHERE (p.room_id = ? OR (p.grow_id IS NOT NULL AND g.room_id = ?))
-                AND p.archived = 0
-              ''',
-              [id, id],
-            ),
-          ) ??
-          0;
-
-      // Check grows (direkt zugewiesene Grows)
-      final growCount =
-          Sqflite.firstIntValue(
-            await db.rawQuery('SELECT COUNT(*) FROM grows WHERE room_id = ?', [
-              id,
-            ]),
-          ) ??
-          0;
-
-      // Check hardware
-      final hardwareCount =
-          Sqflite.firstIntValue(
-            await db.rawQuery(
-              'SELECT COUNT(*) FROM hardware WHERE room_id = ?',
-              [id],
-            ),
-          ) ??
-          0;
-
-      // Check RDWC systems
-      final systemCount =
-          Sqflite.firstIntValue(
-            await db.rawQuery(
-              'SELECT COUNT(*) FROM rdwc_systems WHERE room_id = ?',
-              [id],
-            ),
-          ) ??
-          0;
-
-      return (plantCount + growCount + hardwareCount + systemCount) > 0;
+      final usage = await _queryUsageDetails(
+        db,
+        id,
+        includeArchivedPlants: false,
+      );
+      return usage.values.any((c) => c > 0);
     } catch (e, stackTrace) {
       AppLogger.error(
         'RoomRepository',
@@ -202,41 +241,7 @@ class RoomRepository with RepositoryErrorHandler implements IRoomRepository {
   Future<Map<String, int>> getUsageDetails(int id) async {
     try {
       final db = await _dbHelper.database;
-
-      return {
-        'plants':
-            Sqflite.firstIntValue(
-              await db.rawQuery(
-                'SELECT COUNT(*) FROM plants WHERE room_id = ?',
-                [id],
-              ),
-            ) ??
-            0,
-        'grows':
-            Sqflite.firstIntValue(
-              await db.rawQuery(
-                'SELECT COUNT(DISTINCT grow_id) FROM plants WHERE room_id = ? AND grow_id IS NOT NULL',
-                [id],
-              ),
-            ) ??
-            0,
-        'hardware':
-            Sqflite.firstIntValue(
-              await db.rawQuery(
-                'SELECT COUNT(*) FROM hardware WHERE room_id = ?',
-                [id],
-              ),
-            ) ??
-            0,
-        'rdwc_systems':
-            Sqflite.firstIntValue(
-              await db.rawQuery(
-                'SELECT COUNT(*) FROM rdwc_systems WHERE room_id = ?',
-                [id],
-              ),
-            ) ??
-            0,
-      };
+      return await _queryUsageDetails(db, id, includeArchivedPlants: true);
     } catch (e, stackTrace) {
       AppLogger.error(
         'RoomRepository',
@@ -249,52 +254,27 @@ class RoomRepository with RepositoryErrorHandler implements IRoomRepository {
   }
 
   /// Raum archivieren (Soft-Delete)
-  /// ✅ SOFT-DELETE: Archiviert Raum statt zu löschen (archived = 1)
-  /// ✅ FIX #3: Validates room is not in use before archiving
   @override
   Future<int> delete(int id) async {
     try {
-      // ✅ FIX #3: Check if room is in use before archiving
-      final inUse = await isInUse(id);
-      if (inUse) {
-        final usage = await getUsageDetails(id);
-
-        // Build detailed German error message
-        final parts = <String>[];
-        if (usage['plants']! > 0) {
-          parts.add(
-            '${usage['plants']} Pflanze${usage['plants']! > 1 ? 'n' : ''}',
-          );
-        }
-        if (usage['grows']! > 0) {
-          parts.add('${usage['grows']} Grow${usage['grows']! > 1 ? 's' : ''}');
-        }
-        if (usage['hardware']! > 0) {
-          parts.add(
-            '${usage['hardware']} Hardware-Gerät${usage['hardware']! > 1 ? 'e' : ''}',
-          );
-        }
-        if (usage['rdwc_systems']! > 0) {
-          parts.add(
-            '${usage['rdwc_systems']} RDWC-System${usage['rdwc_systems']! > 1 ? 'e' : ''}',
-          );
-        }
-
-        throw RepositoryException.conflict(
-          'Raum kann nicht gelöscht werden. '
-          'Er enthält noch ${parts.join(', ')}. '
-          'Bitte verschieben oder löschen Sie diese Elemente zuerst.',
-        );
-      }
-
-      // Room is not in use, safe to archive
       final db = await _dbHelper.database;
-      return await db.update(
-        'rooms',
-        {'archived': 1},
-        where: 'id = ?',
-        whereArgs: [id],
-      );
+      return await db.transaction((txn) async {
+        final usage = await _queryUsageDetails(
+          txn,
+          id,
+          includeArchivedPlants: false,
+        );
+        if (usage.values.any((c) => c > 0)) {
+          throw RepositoryException.conflict(_formatRoomConflictMessage(usage));
+        }
+
+        return await txn.update(
+          'rooms',
+          {'archived': 1},
+          where: 'id = ?',
+          whereArgs: [id],
+        );
+      });
     } catch (e, stackTrace) {
       AppLogger.error(
         'RoomRepository',
@@ -307,7 +287,6 @@ class RoomRepository with RepositoryErrorHandler implements IRoomRepository {
   }
 
   /// ✅ FIX #3: Check if room can be deleted (archived)
-  /// Returns true if room has no dependencies and can be safely deleted
   Future<bool> canDeleteRoom(int id) async {
     try {
       return !(await isInUse(id));
@@ -318,7 +297,7 @@ class RoomRepository with RepositoryErrorHandler implements IRoomRepository {
         e,
         stackTrace,
       );
-      return false; // Conservative: assume cannot delete if check fails
+      return false;
     }
   }
 
@@ -366,64 +345,25 @@ class RoomRepository with RepositoryErrorHandler implements IRoomRepository {
     }
   }
 
-  /// Raum permanent löschen
-  ///
-  /// ⚠️ DANGER: Echtes Löschen! Nur nach Warnung + Backup verwenden
-  /// ⚠️ WICHTIG: Blockiert Löschung wenn Raum in Verwendung ist!
-  ///
-  /// Die Methode prüft ob der Raum noch verwendet wird von:
-  /// - Pflanzen
-  /// - Grows (über plants.grow_id)
-  /// - Hardware
-  /// - RDWC-Systemen
-  ///
-  /// Wenn der Raum in Verwendung ist, wird eine RepositoryException geworfen.
-  /// Der Benutzer muss diese Elemente zuerst manuell verschieben oder löschen.
-  ///
-  /// Architektonische Entscheidung:
-  /// ❌ KEINE automatische Kaskadierung - verhindert versehentlichen Datenverlust
-  /// ✅ Explizite Benutzer-Aktion erforderlich für maximale Kontrolle
+  /// Raum permanent löschen (atomar in Transaktion, inkl. Prüfung aller Referenzen)
   Future<int> deletePermanently(int id) async {
     try {
       final db = await _dbHelper.database;
 
-      // Check if room is in use
-      final usageDetails = await getUsageDetails(id);
-      final totalUsage = usageDetails.values.reduce((a, b) => a + b);
-
-      if (totalUsage > 0) {
-        // Build helpful error message
-        final parts = <String>[];
-        if (usageDetails['plants']! > 0) {
-          parts.add(
-            '${usageDetails['plants']} Pflanze${usageDetails['plants']! > 1 ? 'n' : ''}',
-          );
-        }
-        if (usageDetails['grows']! > 0) {
-          parts.add(
-            '${usageDetails['grows']} Grow${usageDetails['grows']! > 1 ? 's' : ''}',
-          );
-        }
-        if (usageDetails['hardware']! > 0) {
-          parts.add(
-            '${usageDetails['hardware']} Hardware-Gerät${usageDetails['hardware']! > 1 ? 'e' : ''}',
-          );
-        }
-        if (usageDetails['rdwc_systems']! > 0) {
-          parts.add(
-            '${usageDetails['rdwc_systems']} RDWC-System${usageDetails['rdwc_systems']! > 1 ? 'e' : ''}',
-          );
-        }
-
-        throw RepositoryException.conflict(
-          'Raum kann nicht gelöscht werden. '
-          'Er enthält noch ${parts.join(', ')}. '
-          'Bitte verschieben oder löschen Sie diese Elemente zuerst.',
+      return await db.transaction((txn) async {
+        final usageDetails = await _queryUsageDetails(
+          txn,
+          id,
+          includeArchivedPlants: true,
         );
-      }
+        if (usageDetails.values.any((c) => c > 0)) {
+          throw RepositoryException.conflict(
+            _formatRoomConflictMessage(usageDetails),
+          );
+        }
 
-      // Safe to delete
-      return await db.delete('rooms', where: 'id = ?', whereArgs: [id]);
+        return await txn.delete('rooms', where: 'id = ?', whereArgs: [id]);
+      });
     } catch (e, stackTrace) {
       AppLogger.error(
         'RoomRepository',

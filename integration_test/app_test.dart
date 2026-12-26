@@ -31,12 +31,23 @@ void main() {
   // dependency (Plant → Harvest) intact, but guarantees deterministic
   // start state for re-runs.
   setUpAll(() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.clear();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.clear();
 
-    final dbPath = await getDatabasesPath();
-    final dbFile = File(p.join(dbPath, 'growlog.db'));
-    if (await dbFile.exists()) await dbFile.delete();
+      final dbPath = await getDatabasesPath();
+      final base = p.join(dbPath, 'growlog.db');
+      for (final suffix in ['', '-wal', '-shm', '-journal']) {
+        final f = File('$base$suffix');
+        if (await f.exists()) {
+          await f.delete();
+        }
+      }
+    } catch (e) {
+      // Ignore locked/missing file errors on initial emulator cold-boot
+      // ignore: avoid_print
+      print('Integration setUpAll cleanup warning: $e');
+    }
   });
 
   // Flows laufen sequenziell, DB-State akkumuliert sich (Emulator-Datenbank)

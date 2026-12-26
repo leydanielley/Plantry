@@ -29,6 +29,8 @@ import 'package:growlog_app/utils/app_state_recovery.dart';
 import 'package:growlog_app/utils/app_version.dart';
 import 'package:growlog_app/utils/app_logger.dart';
 import 'package:growlog_app/widgets/battery_optimization_dialog.dart';
+import 'package:provider/provider.dart';
+import 'package:growlog_app/providers/settings_provider.dart';
 import 'package:growlog_app/main.dart';
 import 'package:growlog_app/di/service_locator.dart';
 import 'package:growlog_app/theme/design_tokens.dart';
@@ -136,7 +138,10 @@ class _DashboardScreenState extends State<DashboardScreen>
         safeCount(_roomRepo.count(), 'rooms'),
         safeCount(_fertilizerRepo.count(), 'fertilizers'),
         safeCount(_harvestRepo.getHarvestCount(), 'harvests'),
-        safeCount((() async => (await _rdwcRepo.getAllSystems()).length)(), 'rdwc'),
+        safeCount(
+          (() async => (await _rdwcRepo.getAllSystems()).length)(),
+          'rdwc',
+        ),
       ], eagerError: false);
 
       final Map<PlantPhase, int> dist = {};
@@ -249,7 +254,10 @@ class _DashboardScreenState extends State<DashboardScreen>
     }
 
     final top = MediaQuery.of(context).padding.top;
-    final expert = GrowLogApp.of(context)?.settings.isExpertMode ?? false;
+    final expert =
+        Provider.of<SettingsProvider?>(context)?.isExpertMode ??
+        GrowLogApp.of(context)?.settings.isExpertMode ??
+        false;
 
     return Scaffold(
       backgroundColor: DT.canvas,

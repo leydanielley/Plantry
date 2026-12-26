@@ -9,6 +9,8 @@ import 'package:growlog_app/models/room.dart';
 import 'package:growlog_app/repositories/interfaces/i_harvest_repository.dart';
 import 'package:growlog_app/repositories/interfaces/i_plant_repository.dart';
 import 'package:growlog_app/repositories/interfaces/i_room_repository.dart';
+import 'package:growlog_app/services/interfaces/i_harvest_service.dart';
+import 'package:growlog_app/services/harvest_service.dart';
 import 'package:growlog_app/screens/edit_harvest_screen.dart';
 import 'package:growlog_app/screens/harvest_drying_screen.dart';
 import 'package:growlog_app/screens/harvest_curing_screen.dart';
@@ -17,6 +19,7 @@ import 'package:growlog_app/widgets/plantry_scaffold.dart';
 import 'package:growlog_app/widgets/plantry_card.dart';
 import 'package:growlog_app/widgets/plantry_button.dart';
 import 'package:growlog_app/theme/design_tokens.dart';
+import 'package:growlog_app/utils/app_messages.dart';
 import 'package:growlog_app/utils/translations.dart';
 
 class HarvestDetailScreen extends StatefulWidget {
@@ -29,8 +32,10 @@ class HarvestDetailScreen extends StatefulWidget {
 
 class _HarvestDetailScreenState extends State<HarvestDetailScreen> {
   final IHarvestRepository _harvestRepo = getIt<IHarvestRepository>();
+  final IHarvestService _harvestService = getIt<IHarvestService>();
   final IPlantRepository _plantRepo = getIt<IPlantRepository>();
   final IRoomRepository _roomRepo = getIt<IRoomRepository>();
+  final TextEditingController _reopenReasonController = TextEditingController();
 
   Harvest? _harvest;
   Map<String, dynamic>? _harvestWithPlant;
@@ -45,13 +50,21 @@ class _HarvestDetailScreenState extends State<HarvestDetailScreen> {
   }
 
   @override
+  void dispose() {
+    _reopenReasonController.dispose();
+    super.dispose();
+  }
+
+  @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     _t = AppTranslations(Localizations.localeOf(context).languageCode);
   }
 
   Future<void> _loadHarvest() async {
-    if (!mounted) return;
+    if (!mounted) {
+      return;
+    }
     setState(() => _isLoading = true);
     try {
       final hwp = await _harvestRepo.getHarvestWithPlant(widget.harvestId);
@@ -78,7 +91,9 @@ class _HarvestDetailScreenState extends State<HarvestDetailScreen> {
         });
       }
     } catch (e) {
-      if (mounted) setState(() => _isLoading = false);
+      if (mounted) {
+        setState(() => _isLoading = false);
+      }
     }
   }
 
@@ -114,7 +129,9 @@ class _HarvestDetailScreenState extends State<HarvestDetailScreen> {
                 builder: (_) => EditHarvestScreen(harvest: _harvest!),
               ),
             );
-            if (mounted) _loadHarvest();
+            if (mounted) {
+              _loadHarvest();
+            }
           },
         ),
         IconButton(
@@ -250,6 +267,7 @@ class _HarvestDetailScreenState extends State<HarvestDetailScreen> {
   }
 
   Widget _buildActions() {
+    final isCured = HarvestService.phaseOf(_harvest!) == HarvestPhase.cured;
     return Column(
       children: [
         PlantryButton(
@@ -263,7 +281,9 @@ class _HarvestDetailScreenState extends State<HarvestDetailScreen> {
                     HarvestDryingScreen(harvestId: widget.harvestId),
               ),
             );
-            if (mounted) _loadHarvest();
+            if (mounted) {
+              _loadHarvest();
+            }
           },
           fullWidth: true,
           isPrimary: false,
@@ -281,13 +301,97 @@ class _HarvestDetailScreenState extends State<HarvestDetailScreen> {
                       HarvestCuringScreen(harvestId: widget.harvestId),
                 ),
               );
-              if (mounted) _loadHarvest();
+              if (mounted) {
+                _loadHarvest();
+              }
             },
             fullWidth: true,
             isPrimary: false,
           ),
+        if (isCured) ...[
+          const SizedBox(height: 8),
+          PlantryButton(
+            key: const Key('btn_reopen_curing'),
+            label: _t['harvest_reopen_action'],
+            icon: Icons.lock_open,
+            onPressed: _reopenCuring,
+            fullWidth: true,
+            isPrimary: false,
+          ),
+        ],
       ],
     );
+  }
+
+  Future<void> _reopenCuring() async {
+    _reopenReasonController.clear();
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: DT.elevated,
+        title: Text(
+          _t['harvest_reopen_title'],
+          style: const TextStyle(color: DT.textPrimary),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              _t['harvest_reopen_message'],
+              style: const TextStyle(color: DT.textSecondary),
+            ),
+            const SizedBox(height: 16),
+            TextFormField(
+              controller: _reopenReasonController,
+              style: const TextStyle(color: DT.textPrimary),
+              decoration: InputDecoration(
+                labelText: _t['harvest_reopen_reason_label'],
+                hintText: _t['harvest_reopen_reason_hint'],
+                floatingLabelBehavior: FloatingLabelBehavior.always,
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text(
+              _t['cancel'],
+              style: const TextStyle(color: DT.textSecondary),
+            ),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(
+              _t['harvest_reopen_confirm'],
+              style: const TextStyle(color: DT.accent),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true || _harvest == null) {
+      return;
+    }
+
+    try {
+      await _harvestService.reopenHarvest(
+        _harvest!,
+        reason: _reopenReasonController.text,
+      );
+      if (!mounted) {
+        return;
+      }
+      AppMessages.showSuccess(context, _t['harvest_reopen_success']);
+      await _loadHarvest();
+    } catch (e) {
+      if (!mounted) {
+        return;
+      }
+      AppMessages.showError(context, '${_t['error']}: $e');
+    }
   }
 
   Widget _buildSection(String title, IconData icon, List<Widget> children) {
@@ -371,7 +475,9 @@ class _HarvestDetailScreenState extends State<HarvestDetailScreen> {
     );
     if (ok == true) {
       await _harvestRepo.deleteHarvest(widget.harvestId);
-      if (!mounted) return;
+      if (!mounted) {
+        return;
+      }
       Navigator.pop(context, true);
     }
   }

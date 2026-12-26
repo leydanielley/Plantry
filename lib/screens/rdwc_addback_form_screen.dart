@@ -1169,8 +1169,9 @@ class _RdwcAddbackFormScreenState extends State<RdwcAddbackFormScreen> {
           final number = double.tryParse(value);
           if (number == null) return _t['invalid_number'];
           if (number < 0) return _t['rdwc_error_negative_level'];
-          if (number > widget.system.maxCapacity)
+          if (number > widget.system.maxCapacity) {
             return _t['rdwc_error_max_capacity'];
+          }
           return null;
         },
       ),
@@ -1192,8 +1193,9 @@ class _RdwcAddbackFormScreenState extends State<RdwcAddbackFormScreen> {
           final number = double.tryParse(value);
           if (number == null) return _t['invalid_number'];
           if (number <= 0) return _t['rdwc_error_water_positive'];
-          if (number > widget.system.maxCapacity)
+          if (number > widget.system.maxCapacity) {
             return _t['rdwc_error_max_capacity'];
+          }
           return null;
         },
       ),
@@ -1357,159 +1359,170 @@ class _RdwcAddbackFormScreenState extends State<RdwcAddbackFormScreen> {
       title: _getTitle(),
       body: Form(
         key: _formKey,
-        child: ListView(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.all(16),
-          children: [
-            // System info card
-            Card(
-              color: DT.elevated,
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Row(
-                  children: [
-                    const Icon(Icons.water_damage, color: DT.secondary),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            widget.system.name,
-                            style: Theme.of(context).textTheme.titleMedium
-                                ?.copyWith(fontWeight: FontWeight.bold),
-                          ),
-                          Text(
-                            '${_t['current_level']}: ${UnitConverter.formatVolume(widget.system.currentLevel, _settings.volumeUnit)}',
-                            style: Theme.of(context).textTheme.bodySmall,
-                          ),
-                        ],
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // System info card
+              Card(
+                color: DT.elevated,
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.water_damage, color: DT.secondary),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              widget.system.name,
+                              style: Theme.of(context).textTheme.titleMedium
+                                  ?.copyWith(fontWeight: FontWeight.bold),
+                            ),
+                            Text(
+                              '${_t['current_level']}: ${UnitConverter.formatVolume(widget.system.currentLevel, _settings.volumeUnit)}',
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 16),
-
-            // Log Type Selector (Prominent)
-            Card(
-              elevation: 2,
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: DropdownButtonFormField<RdwcLogType>(
-                  initialValue: _logType,
-                  decoration: InputDecoration(
-                    labelText: _t['log_type'],
-                    border: const OutlineInputBorder(),
-                    prefixIcon: const Icon(Icons.category),
-                    filled: true,
+                    ],
                   ),
-                  items: [
-                    DropdownMenuItem(
-                      value: RdwcLogType.addback,
-                      child: Row(
-                        children: [
-                          const Icon(
-                            Icons.add_circle,
-                            color: DT.success,
-                            size: 20,
-                          ),
-                          const SizedBox(width: 8),
-                          Text(_t['water_addback']),
-                        ],
-                      ),
-                    ),
-                    DropdownMenuItem(
-                      value: RdwcLogType.fullChange,
-                      child: Row(
-                        children: [
-                          const Icon(Icons.sync, color: DT.secondary, size: 20),
-                          const SizedBox(width: 8),
-                          Text(_t['full_change']),
-                        ],
-                      ),
-                    ),
-                    DropdownMenuItem(
-                      value: RdwcLogType.maintenance,
-                      child: Row(
-                        children: [
-                          const Icon(Icons.build, color: DT.warning, size: 20),
-                          const SizedBox(width: 8),
-                          Text(_t['maintenance']),
-                        ],
-                      ),
-                    ),
-                    DropdownMenuItem(
-                      value: RdwcLogType.measurement,
-                      child: Row(
-                        children: [
-                          const Icon(Icons.science, color: DT.info, size: 20),
-                          const SizedBox(width: 8),
-                          Text(_t['measurement']),
-                        ],
-                      ),
-                    ),
-                  ],
-                  onChanged: (value) {
-                    if (value != null) {
-                      setState(() => _logType = value);
-                    }
-                  },
                 ),
               ),
-            ),
-            const SizedBox(height: 24),
+              const SizedBox(height: 16),
 
-            // Dynamic fields based on log type
-            if (_logType == RdwcLogType.measurement)
-              ..._buildMeasurementFields()
-            else if (_logType == RdwcLogType.fullChange)
-              ..._buildFullChangeFields()
-            else if (_logType == RdwcLogType.maintenance)
-              ..._buildMaintenanceFields()
-            else
-              ..._buildAddbackFields(),
-
-            const SizedBox(height: 16),
-
-            // Note
-            TextFormField(
-              controller: _noteController,
-              decoration: InputDecoration(
-                labelText: _t['note'],
-                hintText: _t['rdwc_hint_note'],
-                border: const OutlineInputBorder(),
-                prefixIcon: const Icon(Icons.notes),
+              // Log Type Selector (Prominent)
+              Card(
+                elevation: 2,
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: DropdownButtonFormField<RdwcLogType>(
+                    initialValue: _logType,
+                    decoration: InputDecoration(
+                      labelText: _t['log_type'],
+                      border: const OutlineInputBorder(),
+                      prefixIcon: const Icon(Icons.category),
+                      filled: true,
+                    ),
+                    items: [
+                      DropdownMenuItem(
+                        value: RdwcLogType.addback,
+                        child: Row(
+                          children: [
+                            const Icon(
+                              Icons.add_circle,
+                              color: DT.success,
+                              size: 20,
+                            ),
+                            const SizedBox(width: 8),
+                            Text(_t['water_addback']),
+                          ],
+                        ),
+                      ),
+                      DropdownMenuItem(
+                        value: RdwcLogType.fullChange,
+                        child: Row(
+                          children: [
+                            const Icon(
+                              Icons.sync,
+                              color: DT.secondary,
+                              size: 20,
+                            ),
+                            const SizedBox(width: 8),
+                            Text(_t['full_change']),
+                          ],
+                        ),
+                      ),
+                      DropdownMenuItem(
+                        value: RdwcLogType.maintenance,
+                        child: Row(
+                          children: [
+                            const Icon(
+                              Icons.build,
+                              color: DT.warning,
+                              size: 20,
+                            ),
+                            const SizedBox(width: 8),
+                            Text(_t['maintenance']),
+                          ],
+                        ),
+                      ),
+                      DropdownMenuItem(
+                        value: RdwcLogType.measurement,
+                        child: Row(
+                          children: [
+                            const Icon(Icons.science, color: DT.info, size: 20),
+                            const SizedBox(width: 8),
+                            Text(_t['measurement']),
+                          ],
+                        ),
+                      ),
+                    ],
+                    onChanged: (value) {
+                      if (value != null) {
+                        setState(() => _logType = value);
+                      }
+                    },
+                  ),
+                ),
               ),
-              maxLines: 3,
-              textCapitalization: TextCapitalization.sentences,
-            ),
-            const SizedBox(height: 16),
+              const SizedBox(height: 24),
 
-            // v8: Fertilizer section (Expert Mode, only for addback and fullChange)
-            if (_settings.isExpertMode &&
-                (_logType == RdwcLogType.addback ||
-                    _logType == RdwcLogType.fullChange))
-              ..._buildFertilizerSection(),
+              // Dynamic fields based on log type
+              if (_logType == RdwcLogType.measurement)
+                ..._buildMeasurementFields()
+              else if (_logType == RdwcLogType.fullChange)
+                ..._buildFullChangeFields()
+              else if (_logType == RdwcLogType.maintenance)
+                ..._buildMaintenanceFields()
+              else
+                ..._buildAddbackFields(),
 
-            const SizedBox(height: 24),
+              const SizedBox(height: 16),
 
-            // Save Button
-            ElevatedButton.icon(
-              onPressed: _isSaving ? null : _save,
-              icon: _isSaving
-                  ? const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.save),
-              label: Text(_isSaving ? 'Saving...' : _t['save']),
-              style: ElevatedButton.styleFrom(
-                padding: const EdgeInsets.symmetric(vertical: 16),
+              // Note
+              TextFormField(
+                controller: _noteController,
+                decoration: InputDecoration(
+                  labelText: _t['note'],
+                  hintText: _t['rdwc_hint_note'],
+                  border: const OutlineInputBorder(),
+                  prefixIcon: const Icon(Icons.notes),
+                ),
+                maxLines: 3,
+                textCapitalization: TextCapitalization.sentences,
               ),
-            ),
-          ],
+              const SizedBox(height: 16),
+
+              // v8: Fertilizer section (Expert Mode, only for addback and fullChange)
+              if (_settings.isExpertMode &&
+                  (_logType == RdwcLogType.addback ||
+                      _logType == RdwcLogType.fullChange))
+                ..._buildFertilizerSection(),
+
+              const SizedBox(height: 24),
+
+              // Save Button
+              ElevatedButton.icon(
+                onPressed: _isSaving ? null : _save,
+                icon: _isSaving
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.save),
+                label: Text(_isSaving ? 'Saving...' : _t['save']),
+                style: ElevatedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(vertical: 16),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

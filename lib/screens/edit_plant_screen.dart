@@ -124,87 +124,94 @@ class _EditPlantScreenState extends State<EditPlantScreen> {
           ? const Center(child: CircularProgressIndicator(color: DT.accent))
           : Form(
               key: _formKey,
-              child: ListView(
+              child: SingleChildScrollView(
                 padding: const EdgeInsets.all(16),
-                children: [
-                  PlantryFormField(
-                    controller: _nameController,
-                    label: 'Name',
-                    validator: (v) => v!.isEmpty ? 'Pflichtfeld' : null,
-                  ),
-                  const SizedBox(height: 16),
-                  PlantryFormField(
-                    controller: _strainController,
-                    label: 'Strain',
-                  ),
-                  const SizedBox(height: 24),
-
-                  _section('Genetik & Phase'),
-                  _dropdown<PlantPhase>(
-                    'Phase',
-                    _phase,
-                    PlantPhase.values
-                        .where((p) => p != PlantPhase.unknown)
-                        .toList(),
-                    (v) => setState(() => _phase = v!),
-                  ),
-                  const SizedBox(height: 16),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: _dropdown<SeedType>(
-                          'Typ',
-                          _seedType,
-                          SeedType.values,
-                          (v) => setState(() => _seedType = v!),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: _dropdown<GenderType>(
-                          'Geschlecht',
-                          _genderType,
-                          GenderType.values,
-                          (v) => setState(() => _genderType = v!),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 24),
-
-                  _section('Setup'),
-                  _dropdown<Medium>(
-                    'Medium',
-                    _medium,
-                    Medium.values.where((m) => m != Medium.unknown).toList(),
-                    (v) {
-                      setState(() {
-                        _medium = v!;
-                        if (v != Medium.rdwc) _selectedRdwcId = null;
-                      });
-                    },
-                  ),
-                  const SizedBox(height: 16),
-                  if (_medium == Medium.rdwc) ...[
-                    _rdwcDropdown(),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    PlantryFormField(
+                      controller: _nameController,
+                      label: _t['edit_plant_name_label'],
+                      validator: (v) => (v == null || v.trim().isEmpty)
+                          ? _t['edit_plant_name_required']
+                          : null,
+                    ),
                     const SizedBox(height: 16),
+                    PlantryFormField(
+                      controller: _strainController,
+                      label: _t['edit_plant_strain_label'],
+                    ),
+                    const SizedBox(height: 24),
+
+                    _section(_t['edit_plant_genetics_section']),
+                    _dropdown<PlantPhase>(
+                      _t['edit_plant_phase_label'],
+                      _phase,
+                      PlantPhase.values
+                          .where((p) => p != PlantPhase.unknown)
+                          .toList(),
+                      (v) => setState(() => _phase = v!),
+                    ),
+                    const SizedBox(height: 16),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _dropdown<SeedType>(
+                            _t['edit_plant_seed_type_label'],
+                            _seedType,
+                            SeedType.values,
+                            (v) => setState(() => _seedType = v!),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: _dropdown<GenderType>(
+                            _t['edit_plant_gender_label'],
+                            _genderType,
+                            GenderType.values,
+                            (v) => setState(() => _genderType = v!),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 24),
+
+                    _section(_t['edit_plant_grow_setup_section']),
+                    _dropdown<Medium>(
+                      _t['edit_plant_medium_label'],
+                      _medium,
+                      Medium.values.where((m) => m != Medium.unknown).toList(),
+                      (v) {
+                        setState(() {
+                          _medium = v!;
+                          if (v != Medium.rdwc) {
+                            _selectedRdwcId = null;
+                          }
+                        });
+                      },
+                    ),
+                    const SizedBox(height: 16),
+                    if (_medium == Medium.rdwc) ...[
+                      _rdwcDropdown(),
+                      const SizedBox(height: 16),
+                    ],
+                    _growDropdown(),
+                    const SizedBox(height: 16),
+                    _roomDropdown(),
+                    const SizedBox(height: 24),
+
+                    _section(_t['edit_plant_seed_date_label']),
+                    _dateTile(),
+                    const SizedBox(height: 32),
+
+                    PlantryButton(
+                      label: _t['edit_plant_save_button'],
+                      onPressed: _save,
+                      fullWidth: true,
+                    ),
+                    const SizedBox(height: 40),
                   ],
-                  _growDropdown(),
-                  const SizedBox(height: 16),
-                  _roomDropdown(),
-                  const SizedBox(height: 24),
-
-                  _section('Datum'),
-                  _dateTile(),
-                  const SizedBox(height: 32),
-
-                  PlantryButton(
-                    label: 'Änderungen speichern',
-                    onPressed: _save,
-                    fullWidth: true,
-                  ),
-                  const SizedBox(height: 40),
-                ],
+                ),
               ),
             ),
     );
@@ -267,10 +274,18 @@ class _EditPlantScreenState extends State<EditPlantScreen> {
   }
 
   String _getLabel(dynamic i) {
-    if (i is SeedType) return i.displayName;
-    if (i is GenderType) return i.displayName;
-    if (i is Medium) return i.displayName;
-    if (i is PlantPhase) return i.displayName;
+    if (i is SeedType) {
+      return i.displayName;
+    }
+    if (i is GenderType) {
+      return i.displayName;
+    }
+    if (i is Medium) {
+      return i.displayName;
+    }
+    if (i is PlantPhase) {
+      return i.displayName;
+    }
     return i.toString();
   }
 
@@ -359,9 +374,9 @@ class _EditPlantScreenState extends State<EditPlantScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text(
-          'Raum (Optional)',
-          style: TextStyle(color: DT.textSecondary, fontSize: 12),
+        Text(
+          _t['edit_plant_room_label'],
+          style: const TextStyle(color: DT.textSecondary, fontSize: 12),
         ),
         const SizedBox(height: 8),
         Container(
@@ -410,8 +425,12 @@ class _EditPlantScreenState extends State<EditPlantScreen> {
           firstDate: DateTime(2020),
           lastDate: DateTime.now(),
         );
-        if (!mounted) return;
-        if (d != null) setState(() => _seedDate = d);
+        if (!mounted) {
+          return;
+        }
+        if (d != null) {
+          setState(() => _seedDate = d);
+        }
       },
       child: Row(
         children: [
@@ -419,7 +438,7 @@ class _EditPlantScreenState extends State<EditPlantScreen> {
           const SizedBox(width: 12),
           Text(
             _seedDate == null
-                ? 'Kein Datum'
+                ? _t['edit_plant_not_set']
                 : '${_seedDate!.day}.${_seedDate!.month}.${_seedDate!.year}',
             style: const TextStyle(color: DT.textPrimary),
           ),
@@ -431,13 +450,91 @@ class _EditPlantScreenState extends State<EditPlantScreen> {
   }
 
   Future<void> _save() async {
-    if (_formKey.currentState?.validate() != true) return;
+    if (_formKey.currentState?.validate() != true) {
+      return;
+    }
+
+    bool allowLogDeletion = false;
+    if (widget.plant.id != null &&
+        _seedDate != null &&
+        (widget.plant.seedDate == null ||
+            _seedDate!.isAfter(widget.plant.seedDate!))) {
+      final logsToDelete = await _plantRepo.countLogsToBeDeleted(
+        widget.plant.id!,
+        _seedDate!,
+      );
+      if (!mounted) {
+        return;
+      }
+      if (logsToDelete > 0) {
+        final confirmed = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            backgroundColor: DT.elevated,
+            title: Text(
+              _t['edit_plant_seed_warning_title'],
+              style: const TextStyle(color: DT.error),
+            ),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  _t['edit_plant_seed_warning_deleted'].replaceAll(
+                    '{count}',
+                    '$logsToDelete',
+                  ),
+                  style: const TextStyle(
+                    color: DT.error,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  _t['edit_plant_seed_warning_before_date'],
+                  style: const TextStyle(color: DT.textSecondary),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  _t['edit_plant_seed_warning_irreversible'],
+                  style: const TextStyle(
+                    color: DT.error,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: Text(
+                  _t['cancel'],
+                  style: const TextStyle(color: DT.textSecondary),
+                ),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: Text(
+                  _t['edit_plant_seed_change_confirm'],
+                  style: const TextStyle(color: DT.error),
+                ),
+              ),
+            ],
+          ),
+        );
+        if (confirmed != true) {
+          return;
+        }
+        allowLogDeletion = true;
+      }
+    }
+
     setState(() => _isLoading = true);
     try {
       final p = widget.plant.copyWith(
-        name: _nameController.text,
-        strain: _strainController.text,
-        breeder: _breederController.text,
+        name: _nameController.text.trim(),
+        strain: _strainController.text.trim(),
+        breeder: _breederController.text.trim(),
         feminized: _genderType == GenderType.feminized,
         seedType: _seedType,
         medium: _medium,
@@ -447,12 +544,16 @@ class _EditPlantScreenState extends State<EditPlantScreen> {
         rdwcSystemId: _selectedRdwcId,
         seedDate: _seedDate,
       );
-      await _plantRepo.save(p);
-      if (!mounted) return;
+      await _plantRepo.save(p, allowLogDeletion: allowLogDeletion);
+      if (!mounted) {
+        return;
+      }
       Navigator.pop(context, true);
     } catch (e) {
-      if (mounted) AppMessages.showError(context, 'Fehler beim Speichern');
-      setState(() => _isLoading = false);
+      if (mounted) {
+        AppMessages.showError(context, _t['error_saving']);
+        setState(() => _isLoading = false);
+      }
     }
   }
 
@@ -486,7 +587,9 @@ class _EditPlantScreenState extends State<EditPlantScreen> {
     );
     if (ok == true) {
       await _plantRepo.delete(widget.plant.id!);
-      if (!mounted) return;
+      if (!mounted) {
+        return;
+      }
       Navigator.pop(context, true);
     }
   }

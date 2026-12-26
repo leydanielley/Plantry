@@ -87,7 +87,7 @@ class _GrowDetailScreenState extends State<GrowDetailScreen> {
       if (widget.grow.roomId != null) {
         room = await _roomRepo.findById(widget.grow.roomId!);
       }
-      if (mounted)
+      if (mounted) {
         setState(() {
           _plants = growPlants;
           _fertilizerUsage = fertilizerUsage;
@@ -95,6 +95,7 @@ class _GrowDetailScreenState extends State<GrowDetailScreen> {
           _room = room;
           _isLoading = false;
         });
+      }
     } catch (e) {
       if (mounted) setState(() => _isLoading = false);
     }

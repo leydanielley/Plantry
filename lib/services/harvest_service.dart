@@ -6,6 +6,7 @@ import 'package:growlog_app/models/plant.dart';
 import 'package:growlog_app/models/harvest.dart';
 import 'package:growlog_app/repositories/interfaces/i_harvest_repository.dart';
 import 'package:growlog_app/services/interfaces/i_harvest_service.dart';
+import 'package:growlog_app/utils/app_logger.dart';
 
 /// Logische Ernte-Phasen, abgeleitet aus den gesetzten Datumsfeldern eines
 /// [Harvest]-Eintrags. Diese werden nicht in der Datenbank gespeichert, sondern
@@ -137,10 +138,7 @@ class HarvestService implements IHarvestService {
   /// Same-state-Updates (Gewicht/Notizen editieren) sind erlaubt, solange
   /// die Datumsfelder konsistent bleiben.
   @override
-  Future<int> updateHarvestWithValidation(
-    Harvest current,
-    Harvest next,
-  ) async {
+  Future<int> updateHarvestWithValidation(Harvest current, Harvest next) async {
     final orderError = next.validatePhaseOrder();
     if (orderError != null) {
       throw HarvestOrderException(orderError);
@@ -160,5 +158,61 @@ class HarvestService implements IHarvestService {
     }
 
     return _harvestRepo.updateHarvest(next);
+  }
+
+  /// Expliziter Reopen-Flow für abgeschlossene (`cured`) Ernten (Issue #19).
+  ///
+  /// Erlaubt ausschließlich den bewussten Übergang `cured → curing` über diese
+  /// dedizierte Methode, während `updateHarvestWithValidation` weiterhin jeden
+  /// impliziten Phasen-Rücksprung via Feld-Clear strikt blockiert.
+  @override
+  Future<Harvest> reopenHarvest(Harvest current, {String? reason}) async {
+    final currentPhase = phaseOf(current);
+    if (currentPhase != HarvestPhase.cured) {
+      throw HarvestTransitionException(
+        from: currentPhase,
+        to: HarvestPhase.curing,
+        message:
+            'Reopen ist nur für abgeschlossene (cured) Ernten erlaubt '
+            '(aktuell: ${currentPhase.name}).',
+      );
+    }
+
+    final now = DateTime.now();
+    final isoMinute =
+        '${now.year.toString().padLeft(4, '0')}-'
+        '${now.month.toString().padLeft(2, '0')}-'
+        '${now.day.toString().padLeft(2, '0')} '
+        '${now.hour.toString().padLeft(2, '0')}:'
+        '${now.minute.toString().padLeft(2, '0')}';
+    final trimmedReason = reason?.trim();
+    final auditLine = (trimmedReason != null && trimmedReason.isNotEmpty)
+        ? '[Reopened $isoMinute: $trimmedReason]'
+        : '[Reopened $isoMinute]';
+
+    final existingNotes = current.curingNotes?.trim();
+    final updatedNotes = (existingNotes != null && existingNotes.isNotEmpty)
+        ? '$existingNotes\n$auditLine'
+        : auditLine;
+
+    // Ensure curingStartDate is present so phaseOf(reopened) == HarvestPhase.curing
+    final fallbackCuringStart =
+        current.curingStartDate ?? current.dryingEndDate ?? current.harvestDate;
+
+    final reopened = current.copyWith(
+      curingStartDate: fallbackCuringStart,
+      curingEndDate: null,
+      curingDays: null,
+      curingNotes: updatedNotes,
+      updatedAt: now,
+    );
+
+    await _harvestRepo.updateHarvest(reopened);
+    AppLogger.info(
+      'HarvestService',
+      'Reopened cured harvest back to curing',
+      'harvestId=${current.id}, reason=${trimmedReason ?? "none"}',
+    );
+    return reopened;
   }
 }

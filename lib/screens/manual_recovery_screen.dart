@@ -9,11 +9,17 @@ import 'package:growlog_app/widgets/plantry_scaffold.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:path/path.dart' as path;
 import 'package:file_picker/file_picker.dart';
+import 'package:provider/provider.dart';
 import 'package:growlog_app/utils/app_logger.dart';
 import 'package:growlog_app/services/interfaces/i_backup_service.dart';
+import 'package:growlog_app/services/interfaces/i_notification_service.dart';
 import 'package:growlog_app/di/service_locator.dart';
 import 'package:growlog_app/screens/dashboard_screen.dart';
 import 'package:growlog_app/database/database_helper.dart';
+import 'package:growlog_app/providers/plant_provider.dart';
+import 'package:growlog_app/providers/grow_provider.dart';
+import 'package:growlog_app/providers/room_provider.dart';
+import 'package:growlog_app/providers/log_provider.dart';
 import 'package:growlog_app/theme/design_tokens.dart';
 import 'package:growlog_app/utils/translations.dart';
 
@@ -50,6 +56,23 @@ class _ManualRecoveryScreenState extends State<ManualRecoveryScreen> {
     _loadAvailableBackups();
   }
 
+  Future<void> _reloadProvidersIfAvailable({
+    required PlantProvider? plantProvider,
+    required GrowProvider? growProvider,
+    required RoomProvider? roomProvider,
+    required LogProvider? logProvider,
+  }) async {
+    logProvider?.clearAll();
+    final futures = <Future<void>>[
+      if (plantProvider != null) plantProvider.loadPlants(),
+      if (growProvider != null) growProvider.loadGrows(),
+      if (roomProvider != null) roomProvider.loadRooms(),
+    ];
+    if (futures.isNotEmpty) {
+      await Future.wait(futures);
+    }
+  }
+
   Future<void> _loadAvailableBackups() async {
     setState(() {
       _isLoading = true;
@@ -57,14 +80,18 @@ class _ManualRecoveryScreenState extends State<ManualRecoveryScreen> {
 
     try {
       final backups = await _findAllBackups();
-      if (!mounted) return;
+      if (!mounted) {
+        return;
+      }
       setState(() {
         _availableBackups = backups;
         _isLoading = false;
       });
     } catch (e) {
       AppLogger.error('ManualRecoveryScreen', 'Failed to load backups', e);
-      if (!mounted) return;
+      if (!mounted) {
+        return;
+      }
       setState(() {
         _isLoading = false;
       });
@@ -75,8 +102,14 @@ class _ManualRecoveryScreenState extends State<ManualRecoveryScreen> {
     final List<BackupFileInfo> backups = [];
 
     try {
-      // 1. Check app documents directory
+      // 1. Check app documents directory root (primary BackupService output) & plantry_backups
       final documentsDir = await getApplicationDocumentsDirectory();
+      await _scanBackupDirectory(
+        documentsDir,
+        backups,
+        'App Documents',
+        prefixFilter: 'plantry_backup_',
+      );
       final appBackupsDir = Directory(
         path.join(documentsDir.path, 'plantry_backups'),
       );
@@ -94,16 +127,31 @@ class _ManualRecoveryScreenState extends State<ManualRecoveryScreen> {
         await _scanBackupDirectory(emergencyDir, backups, 'Emergency Backups');
       }
 
-      // 3. Check Download folder (common user backup location)
-      try {
-        final downloadDir = Directory(
-          '/storage/emulated/0/Download/Plantry Backups',
-        );
-        if (await downloadDir.exists()) {
-          await _scanBackupDirectory(downloadDir, backups, 'Download Folder');
+      // 3. Check Android external / Download folder (only on Android)
+      if (Platform.isAndroid) {
+        try {
+          final extDir = await getExternalStorageDirectory();
+          if (extDir != null) {
+            final extBackupDir = Directory(
+              path.join(extDir.path, 'Plantry Backups'),
+            );
+            if (await extBackupDir.exists()) {
+              await _scanBackupDirectory(
+                extBackupDir,
+                backups,
+                'External Backups',
+              );
+            }
+          }
+          final downloadDir = Directory(
+            '/storage/emulated/0/Download/Plantry Backups',
+          );
+          if (await downloadDir.exists()) {
+            await _scanBackupDirectory(downloadDir, backups, 'Download Folder');
+          }
+        } catch (e) {
+          // Ignore permission errors
         }
-      } catch (e) {
-        // Ignore permission errors
       }
 
       // Sort by modification time (newest first)
@@ -118,12 +166,16 @@ class _ManualRecoveryScreenState extends State<ManualRecoveryScreen> {
   Future<void> _scanBackupDirectory(
     Directory dir,
     List<BackupFileInfo> backups,
-    String source,
-  ) async {
+    String source, {
+    String? prefixFilter,
+  }) async {
     try {
       await for (final entity in dir.list()) {
         if (entity is File) {
           final fileName = path.basename(entity.path);
+          if (prefixFilter != null && !fileName.startsWith(prefixFilter)) {
+            continue;
+          }
           if (fileName.endsWith('.zip') || fileName.endsWith('.json')) {
             final stats = await entity.stat();
             backups.add(
@@ -148,6 +200,11 @@ class _ManualRecoveryScreenState extends State<ManualRecoveryScreen> {
   }
 
   Future<void> _restoreFromBackup(BackupFileInfo backup) async {
+    final plantProvider = Provider.of<PlantProvider?>(context, listen: false);
+    final growProvider = Provider.of<GrowProvider?>(context, listen: false);
+    final roomProvider = Provider.of<RoomProvider?>(context, listen: false);
+    final logProvider = Provider.of<LogProvider?>(context, listen: false);
+
     setState(() {
       _isRestoring = true;
       _restoreStatus = _t['preparing_recovery'];
@@ -162,10 +219,21 @@ class _ManualRecoveryScreenState extends State<ManualRecoveryScreen> {
 
       // Import the backup
       await backupService.importData(backup.filePath);
+      if (isRegistered<INotificationService>()) {
+        await getIt<INotificationService>().cancelAllNotifications();
+      }
+      await _reloadProvidersIfAvailable(
+        plantProvider: plantProvider,
+        growProvider: growProvider,
+        roomProvider: roomProvider,
+        logProvider: logProvider,
+      );
 
-      setState(() {
-        _restoreStatus = _t['recovery_success'];
-      });
+      if (mounted) {
+        setState(() {
+          _restoreStatus = _t['recovery_success'];
+        });
+      }
 
       await Future.delayed(const Duration(seconds: 2));
 
@@ -179,12 +247,12 @@ class _ManualRecoveryScreenState extends State<ManualRecoveryScreen> {
     } catch (e, stackTrace) {
       AppLogger.error('ManualRecoveryScreen', 'Restore failed', e, stackTrace);
 
-      setState(() {
-        _isRestoring = false;
-        _restoreStatus = null;
-      });
-
       if (mounted) {
+        setState(() {
+          _isRestoring = false;
+          _restoreStatus = null;
+        });
+
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text('Wiederherstellung fehlgeschlagen: $e'),
@@ -232,6 +300,11 @@ class _ManualRecoveryScreenState extends State<ManualRecoveryScreen> {
   }
 
   Future<void> _createFreshDatabase() async {
+    final plantProvider = Provider.of<PlantProvider?>(context, listen: false);
+    final growProvider = Provider.of<GrowProvider?>(context, listen: false);
+    final roomProvider = Provider.of<RoomProvider?>(context, listen: false);
+    final logProvider = Provider.of<LogProvider?>(context, listen: false);
+
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -242,11 +315,7 @@ class _ManualRecoveryScreenState extends State<ManualRecoveryScreen> {
             Text(_t['warning']),
           ],
         ),
-        content: const Text(
-          'Dies wird eine neue, leere Datenbank erstellen.\n\n'
-          'ALLE AKTUELLEN DATEN GEHEN VERLOREN!\n\n'
-          'Sind Sie sicher?',
-        ),
+        content: Text(_t['new_db_warning']),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
@@ -261,7 +330,9 @@ class _ManualRecoveryScreenState extends State<ManualRecoveryScreen> {
       ),
     );
 
-    if (confirmed != true) return;
+    if (confirmed != true) {
+      return;
+    }
 
     setState(() {
       _isRestoring = true;
@@ -269,38 +340,40 @@ class _ManualRecoveryScreenState extends State<ManualRecoveryScreen> {
     });
 
     try {
-      // Get database path first
-      final dbHelper = DatabaseHelper.instance;
-      final db = await dbHelper.database;
-      final dbPath = db.path;
+      await DatabaseHelper.maintenanceLock.synchronized(() async {
+        final dbHelper = DatabaseHelper.instance;
+        final db = await dbHelper.database;
+        final dbPath = db.path;
 
-      // Close and reset database helper
-      await dbHelper.close();
+        await dbHelper.close();
 
-      // Delete database files
-      final dbFile = File(dbPath);
-      if (await dbFile.exists()) {
-        await dbFile.delete();
-      }
-
-      // Delete WAL and SHM files
-      final walFile = File('$dbPath-wal');
-      if (await walFile.exists()) {
-        await walFile.delete();
-      }
-      final shmFile = File('$dbPath-shm');
-      if (await shmFile.exists()) {
-        await shmFile.delete();
-      }
-
-      setState(() {
-        _restoreStatus = _t['new_db_created'];
+        for (final suffix in ['', '-wal', '-shm', '-journal']) {
+          final f = File('$dbPath$suffix');
+          if (await f.exists()) {
+            await f.delete();
+          }
+        }
       });
+
+      if (isRegistered<INotificationService>()) {
+        await getIt<INotificationService>().cancelAllNotifications();
+      }
+      await _reloadProvidersIfAvailable(
+        plantProvider: plantProvider,
+        growProvider: growProvider,
+        roomProvider: roomProvider,
+        logProvider: logProvider,
+      );
+
+      if (mounted) {
+        setState(() {
+          _restoreStatus = _t['new_db_created'];
+        });
+      }
 
       await Future.delayed(const Duration(seconds: 1));
 
       if (mounted) {
-        // Navigate to dashboard (database will be recreated automatically)
         Navigator.of(context).pushAndRemoveUntil(
           MaterialPageRoute(builder: (_) => const DashboardScreen()),
           (route) => false,

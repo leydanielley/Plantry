@@ -43,6 +43,22 @@ class BackupConfig {
   static const int photoBatchSize = 10;
 
   // ═══════════════════════════════════════════
+  // ARCHIVE SECURITY LIMITS (ZIP-Bomb / DoS Defense)
+  // ═══════════════════════════════════════════
+
+  /// Max compressed backup archive size (512 MB)
+  static const int maxCompressedArchiveBytes = 512 * 1024 * 1024;
+
+  /// Max number of files inside a backup ZIP archive
+  static const int maxArchiveEntries = 15000;
+
+  /// Max uncompressed size of any single file in backup ZIP (64 MB)
+  static const int maxUncompressedEntryBytes = 64 * 1024 * 1024;
+
+  /// Max total uncompressed bytes extracted from a backup ZIP (2 GB)
+  static const int maxTotalUncompressedBytes = 2 * 1024 * 1024 * 1024;
+
+  // ═══════════════════════════════════════════
   // DIRECTORY NAMES
   // ═══════════════════════════════════════════
 

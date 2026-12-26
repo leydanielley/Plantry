@@ -140,8 +140,9 @@ class _FertilizerListScreenState extends State<FertilizerListScreen> {
       try {
         await _fertilizerRepo.delete(fertilizer.id!);
         _loadFertilizers();
-        if (mounted)
+        if (mounted) {
           AppMessages.deletedSuccessfully(context, _t['fertilizers']);
+        }
       } catch (e) {
         AppLogger.error('FertilizerListScreen', 'Error: $e');
       }

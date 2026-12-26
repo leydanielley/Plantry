@@ -16,26 +16,40 @@ import 'package:growlog_app/models/backup_result.dart';
 class DatabaseRecovery {
   /// Check if database is corrupted
   static Future<bool> isDatabaseCorrupted(String dbPath) async {
+    Database? db;
     try {
-      final db = await openDatabase(dbPath, readOnly: true);
+      db = await openDatabase(dbPath, readOnly: true);
 
-      // Try a simple query
-      await db.rawQuery('PRAGMA integrity_check');
-
-      await db.close();
-      return false;
+      // Evaluate PRAGMA integrity_check — SQLite returns error rows instead of throwing!
+      final result = await db.rawQuery('PRAGMA integrity_check');
+      final ok =
+          result.isNotEmpty &&
+          result.first.values.first?.toString().toLowerCase() == 'ok';
+      if (!ok) {
+        AppLogger.error(
+          'DatabaseRecovery',
+          'integrity_check detected corruption',
+          result,
+        );
+      }
+      return !ok;
     } catch (e) {
       AppLogger.error('DatabaseRecovery', 'Database appears corrupted', e);
       return true;
+    } finally {
+      try {
+        await db?.close();
+      } catch (_) {}
     }
   }
 
   /// Attempt to repair database
   static Future<bool> attemptRepair(String dbPath) async {
+    Database? db;
     try {
       AppLogger.info('DatabaseRecovery', 'Attempting database repair...');
 
-      final db = await openDatabase(dbPath);
+      db = await openDatabase(dbPath);
 
       // Evaluate integrity_check result. `execute` discards rows, so a
       // corrupt database would previously still report repair success.
@@ -49,7 +63,6 @@ class DatabaseRecovery {
           'integrity_check reported errors',
           result,
         );
-        await db.close();
         return false;
       }
 
@@ -59,13 +72,15 @@ class DatabaseRecovery {
       await db.execute('VACUUM').timeout(repairTimeout);
       await db.execute('REINDEX').timeout(repairTimeout);
 
-      await db.close();
-
       AppLogger.info('DatabaseRecovery', '✅ Database repaired successfully');
       return true;
     } catch (e) {
       AppLogger.error('DatabaseRecovery', 'Database repair failed', e);
       return false;
+    } finally {
+      try {
+        await db?.close();
+      } catch (_) {}
     }
   }
 
@@ -111,25 +126,16 @@ class DatabaseRecovery {
         return false; // Do NOT delete if backup failed
       }
 
-      final file = File(dbPath);
-      if (await file.exists()) {
-        await file.delete();
-        AppLogger.info(
-          'DatabaseRecovery',
-          'Corrupted database deleted (backup exists)',
-        );
+      for (final suffix in ['', '-wal', '-shm', '-journal']) {
+        final f = File('$dbPath$suffix');
+        if (await f.exists()) {
+          await f.delete();
+        }
       }
-
-      // Also delete any journal/wal files
-      final walFile = File('$dbPath-wal');
-      if (await walFile.exists()) {
-        await walFile.delete();
-      }
-
-      final shmFile = File('$dbPath-shm');
-      if (await shmFile.exists()) {
-        await shmFile.delete();
-      }
+      AppLogger.info(
+        'DatabaseRecovery',
+        'Corrupted database and sidecar files deleted (backup exists)',
+      );
 
       return true;
     } catch (e) {
@@ -378,7 +384,7 @@ class DatabaseRecovery {
         'appVersion': AppVersion.version,
         'exportType': 'emergency_recovery',
         'reason': 'Database corruption detected',
-        'data': {},
+        'data': <String, dynamic>{},
       };
 
       // Try to export each table (even from corrupted DB)

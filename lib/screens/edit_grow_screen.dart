@@ -76,37 +76,40 @@ class _EditGrowScreenState extends State<EditGrowScreen> {
           ? const Center(child: CircularProgressIndicator(color: DT.accent))
           : Form(
               key: _formKey,
-              child: ListView(
+              child: SingleChildScrollView(
                 padding: const EdgeInsets.all(16),
-                children: [
-                  PlantryFormField(
-                    controller: _nameController,
-                    label: 'Name',
-                    validator: (v) => v!.isEmpty ? 'Pflichtfeld' : null,
-                  ),
-                  const SizedBox(height: 16),
-                  PlantryFormField(
-                    controller: _descController,
-                    label: 'Beschreibung',
-                    maxLines: 3,
-                  ),
-                  const SizedBox(height: 24),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    PlantryFormField(
+                      controller: _nameController,
+                      label: 'Name',
+                      validator: (v) => v!.isEmpty ? 'Pflichtfeld' : null,
+                    ),
+                    const SizedBox(height: 16),
+                    PlantryFormField(
+                      controller: _descController,
+                      label: 'Beschreibung',
+                      maxLines: 3,
+                    ),
+                    const SizedBox(height: 24),
 
-                  _section('Raumzuordnung'),
-                  _roomDropdown(),
-                  const SizedBox(height: 24),
+                    _section('Raumzuordnung'),
+                    _roomDropdown(),
+                    const SizedBox(height: 24),
 
-                  _section('Zeitplan'),
-                  _dateTile(),
-                  const SizedBox(height: 32),
+                    _section('Zeitplan'),
+                    _dateTile(),
+                    const SizedBox(height: 32),
 
-                  PlantryButton(
-                    label: 'Änderungen speichern',
-                    onPressed: _save,
-                    fullWidth: true,
-                  ),
-                  const SizedBox(height: 40),
-                ],
+                    PlantryButton(
+                      label: 'Änderungen speichern',
+                      onPressed: _save,
+                      fullWidth: true,
+                    ),
+                    const SizedBox(height: 40),
+                  ],
+                ),
               ),
             ),
     );

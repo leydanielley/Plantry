@@ -60,61 +60,64 @@ class _EditFertilizerScreenState extends State<EditFertilizerScreen> {
           ? const Center(child: CircularProgressIndicator(color: DT.accent))
           : Form(
               key: _formKey,
-              child: ListView(
+              child: SingleChildScrollView(
                 padding: const EdgeInsets.all(16),
-                children: [
-                  PlantryFormField(
-                    controller: _nameController,
-                    label: 'Name',
-                    validator: (v) => v!.isEmpty ? 'Pflichtfeld' : null,
-                  ),
-                  const SizedBox(height: 16),
-                  PlantryFormField(
-                    controller: _brandController,
-                    label: 'Marke',
-                  ),
-                  const SizedBox(height: 24),
-
-                  _section('Details'),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: PlantryFormField(
-                          controller: _npkController,
-                          label: 'NPK',
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: PlantryFormField(
-                          controller: _typeController,
-                          label: 'Typ',
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                  SwitchListTile(
-                    title: const Text(
-                      'Flüssigdünger (ml)',
-                      style: TextStyle(color: DT.textPrimary),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    PlantryFormField(
+                      controller: _nameController,
+                      label: 'Name',
+                      validator: (v) => v!.isEmpty ? 'Pflichtfeld' : null,
                     ),
-                    subtitle: Text(
-                      _isLiquid ? 'Menge in ml' : 'Menge in g',
-                      style: const TextStyle(color: DT.textSecondary),
+                    const SizedBox(height: 16),
+                    PlantryFormField(
+                      controller: _brandController,
+                      label: 'Marke',
                     ),
-                    value: _isLiquid,
-                    onChanged: (v) => setState(() => _isLiquid = v),
-                  ),
-                  const SizedBox(height: 32),
+                    const SizedBox(height: 24),
 
-                  PlantryButton(
-                    label: 'Änderungen speichern',
-                    onPressed: _save,
-                    fullWidth: true,
-                  ),
-                  const SizedBox(height: 40),
-                ],
+                    _section('Details'),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: PlantryFormField(
+                            controller: _npkController,
+                            label: 'NPK',
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: PlantryFormField(
+                            controller: _typeController,
+                            label: 'Typ',
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+                    SwitchListTile(
+                      title: const Text(
+                        'Flüssigdünger (ml)',
+                        style: TextStyle(color: DT.textPrimary),
+                      ),
+                      subtitle: Text(
+                        _isLiquid ? 'Menge in ml' : 'Menge in g',
+                        style: const TextStyle(color: DT.textSecondary),
+                      ),
+                      value: _isLiquid,
+                      onChanged: (v) => setState(() => _isLiquid = v),
+                    ),
+                    const SizedBox(height: 32),
+
+                    PlantryButton(
+                      label: 'Änderungen speichern',
+                      onPressed: _save,
+                      fullWidth: true,
+                    ),
+                    const SizedBox(height: 40),
+                  ],
+                ),
               ),
             ),
     );

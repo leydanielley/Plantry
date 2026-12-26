@@ -425,78 +425,133 @@ class DatabaseRebuildService {
     }
   }
 
-  /// Extract backup to temporary directory
+  /// Extract backup to temporary directory with Zip-Slip and ZIP-bomb defenses
   Future<String> _extractBackupToTemp(
     String backupPath,
     RebuildProgressCallback? onProgress,
   ) async {
+    Directory? tempDir;
     try {
-      // Create temp directory
-      final tempDir = Directory.systemTemp.createTempSync(
-        'plantry_rebuild_${DateTime.now().millisecondsSinceEpoch}',
+      tempDir = await Directory.systemTemp.createTemp(
+        'plantry_rebuild_${DateTime.now().millisecondsSinceEpoch}_',
       );
+      final canonicalBase = tempDir.absolute.path;
+      final boundary = canonicalBase.endsWith(Platform.pathSeparator)
+          ? canonicalBase
+          : '$canonicalBase${Platform.pathSeparator}';
 
-      // Extract ZIP
-      final bytes = await File(backupPath).readAsBytes();
+      final zipFile = File(backupPath);
+      final zipLength = await zipFile.length();
+      if (zipLength > BackupConfig.maxCompressedArchiveBytes) {
+        throw Exception('Backup archive exceeds maximum allowed size');
+      }
+
+      final bytes = await zipFile.readAsBytes();
       final archive = ZipDecoder().decodeBytes(bytes);
+      if (archive.length > BackupConfig.maxArchiveEntries) {
+        throw Exception('Backup archive contains too many entries');
+      }
+
+      final photosOutDir = Directory(
+        path.join(tempDir.path, BackupConfig.photosDirectoryName),
+      );
+      await photosOutDir.create(recursive: true);
 
       int current = 0;
+      int totalUncompressed = 0;
       final total = archive.length;
 
-      for (final file in archive) {
+      for (final entry in archive) {
         current++;
         onProgress?.call(
           2,
           6,
-          'Extracting backup: ${file.name} ($current/$total)',
+          'Extracting backup: ${path.basename(entry.name)} ($current/$total)',
         );
 
-        final filename = path.join(tempDir.path, file.name);
-
-        if (file.isFile) {
-          final outFile = File(filename);
-          await outFile.create(recursive: true);
-          await outFile.writeAsBytes(file.content as List<int>);
-        } else {
-          await Directory(filename).create(recursive: true);
+        if (entry.isSymbolicLink) {
+          throw Exception(
+            'Symbolic link rejected in rebuild archive: ${entry.name}',
+          );
         }
+        final parts = path.posix.split(entry.name.replaceAll('\\', '/'));
+        if (parts.contains('..') || entry.name.contains('\u0000')) {
+          throw Exception(
+            'Path traversal detected in rebuild archive: ${entry.name}',
+          );
+        }
+        if (!entry.isFile) continue;
+
+        final baseName = path.basename(entry.name);
+        if (baseName.isEmpty || baseName == '.' || baseName == '..') continue;
+
+        if (entry.size < 0 ||
+            entry.size > BackupConfig.maxUncompressedEntryBytes) {
+          throw Exception('Entry "$baseName" exceeds per-file size limit');
+        }
+        final content = entry.content;
+        totalUncompressed += content.length;
+        if (totalUncompressed > BackupConfig.maxTotalUncompressedBytes) {
+          throw Exception('Archive exceeds total uncompressed size budget');
+        }
+
+        final targetPath =
+            (baseName == BackupConfig.dataJsonFilename ||
+                baseName == 'backup_metadata.json')
+            ? path.join(tempDir.path, baseName)
+            : path.join(photosOutDir.path, baseName);
+
+        final outFile = File(targetPath);
+        final canonicalOut = outFile.absolute.path;
+        if (canonicalOut != canonicalBase &&
+            !canonicalOut.startsWith(boundary)) {
+          throw Exception('Path traversal outside temp directory rejected');
+        }
+
+        await outFile.create(recursive: true);
+        await outFile.writeAsBytes(content);
       }
 
       AppLogger.info(
         'DatabaseRebuild',
-        'Extracted $total files to ${tempDir.path}',
+        'Extracted $total entries to ${path.basename(tempDir.path)}',
       );
 
       return tempDir.path;
     } catch (e, stack) {
+      if (tempDir != null) {
+        try {
+          if (await tempDir.exists()) {
+            await tempDir.delete(recursive: true);
+          }
+        } catch (_) {}
+      }
       AppLogger.error('DatabaseRebuild', 'Backup extraction failed', e, stack);
       rethrow;
     }
   }
 
-  /// Rebuild clean database schema
+  /// Rebuild clean database schema while preserving -wal/-shm/-journal sidecars
   Future<String> _rebuildCleanSchema(Database currentDb) async {
     try {
-      // Close current database
       await DatabaseHelper.instance.close();
 
-      // Get database path
-      final dbPath = path.join(await getDatabasesPath(), 'growlog.db');
+      final dbDir = await getDatabasesPath();
+      final dbPath = path.join(dbDir, 'growlog.db');
 
-      // Backup old database file
       final timestamp = DateTime.now().millisecondsSinceEpoch;
-      final oldDbPath = path.join(
-        await getDatabasesPath(),
-        'growlog_broken_$timestamp.db',
-      );
+      final oldDbPath = path.join(dbDir, 'growlog_broken_$timestamp.db');
 
-      // Rename old database
-      final dbFile = File(dbPath);
-      await dbFile.rename(oldDbPath);
+      for (final suffix in ['', '-wal', '-shm', '-journal']) {
+        final src = File('$dbPath$suffix');
+        if (await src.exists()) {
+          await src.rename('$oldDbPath$suffix');
+        }
+      }
 
       AppLogger.info('DatabaseRebuild', 'Old database renamed to: $oldDbPath');
 
-      // Reopen database - this triggers _onCreate with clean v20 schema
+      // Reopen database — triggers _createDB with clean currentDbVersion schema
       await DatabaseHelper.instance.database;
 
       AppLogger.info('DatabaseRebuild', 'New clean database created');
@@ -508,38 +563,77 @@ class DatabaseRebuildService {
     }
   }
 
-  /// Import data from backup with transformations
+  /// Import data from backup with column normalization and FK-safe transaction
   Future<void> _importDataFromBackup(
     Database db,
     String tempDir,
     RebuildProgressCallback? onProgress,
   ) async {
     try {
-      // Read data.json
-      final dataJsonPath = path.join(tempDir, 'data.json');
-      final dataJson = await File(dataJsonPath).readAsString();
-      final data = json.decode(dataJson) as Map<String, dynamic>;
-
-      // Import in dependency order
-      final importOrder = BackupConfig.importOrderTables;
-      int current = 0;
-      final total = importOrder.length;
-
-      for (final tableName in importOrder) {
-        current++;
-        onProgress?.call(current, total, 'Importing $tableName');
-
-        await _importTable(db, tableName, data[tableName] as List?);
-
-        AppLogger.info(
-          'DatabaseRebuild',
-          '✅ Imported $tableName ($current/$total)',
+      File dataFile = File(path.join(tempDir, BackupConfig.dataJsonFilename));
+      if (!await dataFile.exists()) {
+        final entities = await Directory(
+          tempDir,
+        ).list(recursive: true).toList();
+        final match = entities.whereType<File>().where(
+          (f) => path.basename(f.path) == BackupConfig.dataJsonFilename,
         );
+        if (match.isEmpty) {
+          throw Exception('data.json not found in extracted backup');
+        }
+        dataFile = match.first;
       }
 
-      // Import photos
-      onProgress?.call(total, total, 'Importing photo files');
-      await _importPhotos(tempDir);
+      final decoded = json.decode(await dataFile.readAsString());
+      if (decoded is! Map) {
+        throw Exception('Invalid data.json structure');
+      }
+      final rootMap = Map<String, dynamic>.from(decoded);
+      final Map<String, dynamic> tableMap = rootMap['data'] is Map
+          ? Map<String, dynamic>.from(rootMap['data'] as Map)
+          : rootMap;
+
+      final allTables = [...BackupConfig.importOrderTables, 'photos'];
+      final validColsByTable = <String, Set<String>>{};
+      for (final tbl in allTables) {
+        final cols = await db.rawQuery('PRAGMA table_info($tbl)');
+        validColsByTable[tbl] = cols.map((c) => c['name'] as String).toSet();
+      }
+
+      await DatabaseHelper.maintenanceLock.synchronized(() async {
+        try {
+          await db.execute('PRAGMA foreign_keys = OFF');
+
+          await db.transaction((txn) async {
+            int current = 0;
+            final total = allTables.length;
+            for (final tableName in allTables) {
+              current++;
+              onProgress?.call(current, total, 'Importing $tableName');
+              await _importTableInTxn(
+                txn,
+                tableName,
+                tableMap[tableName] as List<dynamic>?,
+                validColsByTable[tableName] ?? const <String>{},
+              );
+            }
+          });
+
+          await db.execute('PRAGMA foreign_keys = ON');
+        } catch (e) {
+          try {
+            await db.execute('PRAGMA foreign_keys = ON');
+          } catch (_) {}
+          rethrow;
+        }
+      });
+
+      onProgress?.call(allTables.length, allTables.length, 'Importing photos');
+      await _importPhotosAndRebase(
+        tempDir,
+        tableMap['photos'] as List<dynamic>?,
+        db,
+      );
 
       AppLogger.info('DatabaseRebuild', '✅ All data imported');
     } catch (e, stack) {
@@ -548,137 +642,154 @@ class DatabaseRebuildService {
     }
   }
 
-  /// Import single table with transformations
-  Future<void> _importTable(
-    Database db,
+  Future<void> _importTableInTxn(
+    DatabaseExecutor txn,
     String tableName,
     List<dynamic>? records,
+    Set<String> validColumns,
   ) async {
-    if (records == null || records.isEmpty) {
-      AppLogger.debug('DatabaseRebuild', 'Table $tableName is empty, skipping');
+    if (records == null || records.isEmpty || validColumns.isEmpty) {
       return;
     }
 
-    try {
-      await db.transaction((txn) async {
-        for (final record in records) {
-          final row = record as Map<String, dynamic>;
-
-          // Apply transformations based on table
-          final transformed = await _transformRecord(tableName, row);
-
-          await txn.insert(
-            tableName,
-            transformed,
-            conflictAlgorithm: ConflictAlgorithm.replace,
-          );
-        }
-      });
-
-      AppLogger.info(
-        'DatabaseRebuild',
-        'Imported ${records.length} records into $tableName',
+    for (final record in records) {
+      if (record is! Map) continue;
+      final transformed = await _transformRecord(
+        tableName,
+        Map<String, dynamic>.from(record),
+        validColumns,
       );
-    } catch (e, stack) {
-      AppLogger.error(
-        'DatabaseRebuild',
-        'Failed to import table $tableName',
-        e,
-        stack,
+      if (transformed.isEmpty) continue;
+      await txn.insert(
+        tableName,
+        transformed,
+        conflictAlgorithm: ConflictAlgorithm.replace,
       );
-      rethrow;
     }
   }
 
-  /// Transform record for v13→v14 column mappings
   Future<Map<String, dynamic>> _transformRecord(
     String tableName,
     Map<String, dynamic> record,
+    Set<String> validColumns,
   ) async {
     final transformed = Map<String, dynamic>.from(record);
 
-    // Apply table-specific transformations
     switch (tableName) {
       case 'plant_logs':
-        // v14 column renames
-        if (record.containsKey('watering_ml')) {
+        if (record.containsKey('watering_ml') &&
+            !record.containsKey('water_amount')) {
           transformed['water_amount'] = record['watering_ml'];
-          transformed.remove('watering_ml');
         }
         if (record.containsKey('ph') && !record.containsKey('ph_in')) {
           transformed['ph_in'] = record['ph'];
-          transformed.remove('ph');
         }
         if (record.containsKey('nutrient_ec') && !record.containsKey('ec_in')) {
           transformed['ec_in'] = record['nutrient_ec'];
-          transformed.remove('nutrient_ec');
         }
-        // Ensure archived is set
         transformed['archived'] ??= 0;
         break;
-
       case 'plants':
-        // v16: planted_date/germination_date → seed_date
         if (record.containsKey('planted_date') &&
             !record.containsKey('seed_date')) {
           transformed['seed_date'] = record['planted_date'];
-          transformed.remove('planted_date');
         }
         if (record.containsKey('germination_date') &&
             !record.containsKey('seed_date')) {
           transformed['seed_date'] = record['germination_date'];
-          transformed.remove('germination_date');
         }
-        // Ensure archived is set
         transformed['archived'] ??= 0;
         break;
-
+      case 'photos':
+        if (record.containsKey('image_path') &&
+            !record.containsKey('file_path')) {
+          transformed['file_path'] = record['image_path'];
+        }
+        break;
       case 'rooms':
-        transformed['archived'] ??= 0;
-        break;
-
+      case 'grows':
+      case 'rdwc_systems':
       case 'rdwc_logs':
         transformed['archived'] ??= 0;
         break;
     }
 
-    return transformed;
+    final filtered = <String, dynamic>{};
+    for (final entry in transformed.entries) {
+      if (validColumns.contains(entry.key)) {
+        filtered[entry.key] = entry.value;
+      }
+    }
+    return filtered;
   }
 
-  /// Import photo files
-  Future<void> _importPhotos(String tempDir) async {
+  /// Import photo files and rebase DB file_path records
+  Future<void> _importPhotosAndRebase(
+    String tempDir,
+    List<dynamic>? photos,
+    Database db,
+  ) async {
     try {
-      final photosSourceDir = Directory(path.join(tempDir, 'photos'));
-
+      final photosSourceDir = Directory(
+        path.join(tempDir, BackupConfig.photosDirectoryName),
+      );
       if (!await photosSourceDir.exists()) {
-        AppLogger.warning('DatabaseRebuild', 'No photos directory in backup');
         return;
       }
 
       final photosDestDir = Directory(
-        path.join((await getApplicationDocumentsDirectory()).path, 'photos'),
+        path.join(
+          (await getApplicationDocumentsDirectory()).path,
+          BackupConfig.photosDirectoryName,
+        ),
       );
       await photosDestDir.create(recursive: true);
 
-      final photoFiles = await photosSourceDir.list().toList();
+      if (photos == null || photos.isEmpty) return;
 
-      for (final file in photoFiles) {
-        if (file is File) {
-          final filename = path.basename(file.path);
-          final destPath = path.join(photosDestDir.path, filename);
+      for (final rawPhoto in photos) {
+        if (rawPhoto is! Map) continue;
+        final oldPath = (rawPhoto['file_path'] ?? rawPhoto['image_path'])
+            ?.toString();
+        if (oldPath == null || oldPath.isEmpty) continue;
+        final baseName = path.basename(oldPath);
+        final photoId = rawPhoto['id'];
+        final prefixedName = photoId != null
+            ? 'photo_${photoId}_$baseName'
+            : null;
 
-          await file.copy(destPath);
+        File? srcFile;
+        if (prefixedName != null) {
+          final cand = File(path.join(photosSourceDir.path, prefixedName));
+          if (await cand.exists()) srcFile = cand;
+        }
+        if (srcFile == null) {
+          final cand = File(path.join(photosSourceDir.path, baseName));
+          if (await cand.exists()) srcFile = cand;
+        }
+
+        if (srcFile != null) {
+          final destPath = path.join(
+            photosDestDir.path,
+            prefixedName ?? baseName,
+          );
+          await srcFile.copy(destPath);
+          if (photoId != null) {
+            await db.update(
+              'photos',
+              {'file_path': destPath},
+              where: 'id = ?',
+              whereArgs: [photoId],
+            );
+          }
         }
       }
-
-      AppLogger.info('DatabaseRebuild', 'Imported ${photoFiles.length} photos');
     } catch (e, stack) {
       AppLogger.error('DatabaseRebuild', 'Photo import failed', e, stack);
-      // Don't rethrow - missing photos are not critical
     }
   }
 
-  /// Rollback to old database on failure
+  /// Rollback to old database (including -wal/-shm/-journal sidecars) on failure
   Future<void> _rollback(String? oldDbPath) async {
     if (oldDbPath == null) {
       throw Exception('Cannot rollback: old database path unknown');
@@ -687,23 +798,24 @@ class DatabaseRebuildService {
     try {
       AppLogger.warning('DatabaseRebuild', '⚠️ Rolling back to old database');
 
-      // Close current database
       await DatabaseHelper.instance.close();
 
-      // Get current database path
       final dbPath = path.join(await getDatabasesPath(), 'growlog.db');
 
-      // Delete new (failed) database
-      final newDbFile = File(dbPath);
-      if (await newDbFile.exists()) {
-        await newDbFile.delete();
+      for (final suffix in ['', '-wal', '-shm', '-journal']) {
+        final newFile = File('$dbPath$suffix');
+        if (await newFile.exists()) {
+          await newFile.delete();
+        }
       }
 
-      // Restore old database
-      final oldDbFile = File(oldDbPath);
-      await oldDbFile.rename(dbPath);
+      for (final suffix in ['', '-wal', '-shm', '-journal']) {
+        final oldFile = File('$oldDbPath$suffix');
+        if (await oldFile.exists()) {
+          await oldFile.rename('$dbPath$suffix');
+        }
+      }
 
-      // Reopen database
       await DatabaseHelper.instance.database;
 
       AppLogger.info('DatabaseRebuild', '✅ Rollback complete');

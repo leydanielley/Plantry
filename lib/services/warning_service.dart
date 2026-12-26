@@ -3,6 +3,7 @@
 // =============================================
 
 import 'package:growlog_app/models/plant.dart';
+import 'package:growlog_app/models/plant_log.dart';
 import 'package:growlog_app/repositories/interfaces/i_plant_log_repository.dart';
 import 'package:growlog_app/repositories/interfaces/i_photo_repository.dart';
 import 'package:growlog_app/utils/app_logger.dart';
@@ -50,16 +51,12 @@ class WarningService implements IWarningService {
     final warnings = <PlantWarning>[];
 
     try {
-      // Check watering
-      warnings.addAll(await _checkWateringWarnings(plant.id!));
+      // Single DB fetch for all log-based checks (eliminates 3x redundant queries)
+      final allLogs = await _logRepo.findByPlant(plant.id!);
 
-      // Check pH/EC
-      warnings.addAll(await _checkNutrientWarnings(plant.id!));
-
-      // Check activity
-      warnings.addAll(await _checkActivityWarnings(plant.id!));
-
-      // Check photos
+      warnings.addAll(_checkWateringWarnings(allLogs));
+      warnings.addAll(_checkNutrientWarnings(allLogs));
+      warnings.addAll(_checkActivityWarnings(allLogs));
       warnings.addAll(await _checkPhotoWarnings(plant.id!));
 
       return warnings;
@@ -73,11 +70,10 @@ class WarningService implements IWarningService {
   // WARNING CHECKS
   // ============================================================
 
-  Future<List<PlantWarning>> _checkWateringWarnings(int plantId) async {
+  List<PlantWarning> _checkWateringWarnings(List<PlantLog> logs) {
     final warnings = <PlantWarning>[];
 
     try {
-      final logs = await _logRepo.findByPlant(plantId);
       final waterLogs = logs
           .where((l) => l.waterAmount != null && l.waterAmount! > 0)
           .toList();
@@ -91,7 +87,6 @@ class WarningService implements IWarningService {
           .difference(waterLogs.first.logDate)
           .inDays;
 
-      // ✅ AUDIT FIX: Magic numbers extracted to WarningConfig
       if (daysSinceWatering >= WarningConfig.wateringCriticalDays) {
         warnings.add(
           PlantWarning(
@@ -112,29 +107,24 @@ class WarningService implements IWarningService {
         );
       }
 
-      // Check for extreme water amounts
+      // Exclude latest watering (`skip(1)`) when computing historical baseline
+      // so the outlier itself does not inflate `avgWater`!
       if (waterLogs.length >= WarningConfig.minWaterLogsForTrend) {
-        // ✅ FIX: Store recentWaterLogs to avoid multiple evaluations and prevent division by zero
-        final recentWaterLogs = waterLogs
+        final historicalWaterAmounts = waterLogs
+            .skip(1)
             .take(WarningConfig.recentWaterLogsCount)
+            .where((l) => l.waterAmount != null)
+            .map((l) => l.waterAmount!)
             .toList();
-        if (recentWaterLogs.isNotEmpty) {
-          // ✅ FIX: Filter out null waterAmount values
-          final waterAmounts = recentWaterLogs
-              .where((l) => l.waterAmount != null)
-              .map((l) => l.waterAmount!)
-              .toList();
 
-          if (waterAmounts.isEmpty) {
-            return warnings; // ✅ FIX: No data to analyze
-          }
-
+        if (historicalWaterAmounts.isNotEmpty) {
           final avgWater =
-              waterAmounts.reduce((a, b) => a + b) / waterAmounts.length;
+              historicalWaterAmounts.reduce((a, b) => a + b) /
+              historicalWaterAmounts.length;
           final lastWater = waterLogs.first.waterAmount;
 
-          // ✅ FIX: Check if lastWater is not null before comparison
           if (lastWater != null &&
+              avgWater > 0 &&
               lastWater >
                   avgWater * WarningConfig.waterAmountAbnormalityMultiplier) {
             warnings.add(
@@ -150,166 +140,146 @@ class WarningService implements IWarningService {
           }
         }
       }
-    } catch (e) {
-      // Ignore
-    }
+    } catch (_) {}
 
     return warnings;
   }
 
-  Future<List<PlantWarning>> _checkNutrientWarnings(int plantId) async {
+  List<PlantWarning> _checkNutrientWarnings(List<PlantLog> logs) {
     final warnings = <PlantWarning>[];
 
     try {
-      final logs = await _logRepo.findByPlant(plantId);
-
-      // pH warnings
-      // ✅ AUDIT FIX: Magic numbers extracted to WarningConfig
+      // pH warnings (structured without early return so EC checks always run!)
       final phLogs = logs.where((l) => l.phIn != null).toList();
       if (phLogs.isNotEmpty) {
         phLogs.sort((a, b) => b.logDate.compareTo(a.logDate));
         final latestPh = phLogs.first.phIn;
 
-        // ✅ FIX: Check if pH is not null before using
-        if (latestPh == null) return warnings;
-
-        if (WarningConfig.isPhCritical(latestPh)) {
-          warnings.add(
-            PlantWarning(
-              message: 'pH kritisch: ${latestPh.toStringAsFixed(1)}',
-              level: WarningLevel.critical,
-              recommendation:
-                  'pH sofort auf ${WarningConfig.phOptimalMin}-${WarningConfig.phOptimalMax} korrigieren',
-              detectedAt: DateTime.now(),
-            ),
-          );
-        } else if (WarningConfig.isPhWarning(latestPh)) {
-          warnings.add(
-            PlantWarning(
-              message: 'pH außerhalb optimal: ${latestPh.toStringAsFixed(1)}',
-              level: WarningLevel.warning,
-              recommendation:
-                  'pH auf ${WarningConfig.phOptimalMin}-${WarningConfig.phOptimalMax} anpassen',
-              detectedAt: DateTime.now(),
-            ),
-          );
-        }
-
-        // Check pH fluctuation
-        if (phLogs.length >= WarningConfig.minPhLogsForFluctuation) {
-          // ✅ FIX: Filter out null pH values before mapping to prevent crash
-          final recentPh = phLogs
-              .take(WarningConfig.recentPhLogsCount)
-              .where((l) => l.phIn != null)
-              .map((l) => l.phIn!)
-              .toList();
-
-          // ✅ FIX: Check if we have data after filtering
-          if (recentPh.isEmpty) {
-            return warnings;
-          }
-
-          final minPh = recentPh.reduce((a, b) => a < b ? a : b);
-          final maxPh = recentPh.reduce((a, b) => a > b ? a : b);
-          final range = maxPh - minPh;
-
-          if (WarningConfig.isPhFluctuationConcerning(range)) {
+        if (latestPh != null) {
+          if (WarningConfig.isPhCritical(latestPh)) {
             warnings.add(
               PlantWarning(
-                message:
-                    'pH schwankt stark (${minPh.toStringAsFixed(1)} - ${maxPh.toStringAsFixed(1)})',
-                level: WarningLevel.warning,
-                recommendation: 'pH stabilisieren durch regelmäßige Prüfung',
+                message: 'pH kritisch: ${latestPh.toStringAsFixed(1)}',
+                level: WarningLevel.critical,
+                recommendation:
+                    'pH sofort auf ${WarningConfig.phOptimalMin}-${WarningConfig.phOptimalMax} korrigieren',
                 detectedAt: DateTime.now(),
               ),
             );
+          } else if (WarningConfig.isPhWarning(latestPh)) {
+            warnings.add(
+              PlantWarning(
+                message: 'pH außerhalb optimal: ${latestPh.toStringAsFixed(1)}',
+                level: WarningLevel.warning,
+                recommendation:
+                    'pH auf ${WarningConfig.phOptimalMin}-${WarningConfig.phOptimalMax} anpassen',
+                detectedAt: DateTime.now(),
+              ),
+            );
+          }
+
+          if (phLogs.length >= WarningConfig.minPhLogsForFluctuation) {
+            final recentPh = phLogs
+                .take(WarningConfig.recentPhLogsCount)
+                .where((l) => l.phIn != null)
+                .map((l) => l.phIn!)
+                .toList();
+
+            if (recentPh.isNotEmpty) {
+              final minPh = recentPh.reduce((a, b) => a < b ? a : b);
+              final maxPh = recentPh.reduce((a, b) => a > b ? a : b);
+              final range = maxPh - minPh;
+
+              if (WarningConfig.isPhFluctuationConcerning(range)) {
+                warnings.add(
+                  PlantWarning(
+                    message:
+                        'pH schwankt stark (${minPh.toStringAsFixed(1)} - ${maxPh.toStringAsFixed(1)})',
+                    level: WarningLevel.warning,
+                    recommendation:
+                        'pH stabilisieren durch regelmäßige Prüfung',
+                    detectedAt: DateTime.now(),
+                  ),
+                );
+              }
+            }
           }
         }
       }
 
       // EC warnings
-      // ✅ AUDIT FIX: Magic numbers extracted to WarningConfig
       final ecLogs = logs.where((l) => l.ecIn != null).toList();
       if (ecLogs.isNotEmpty) {
         ecLogs.sort((a, b) => b.logDate.compareTo(a.logDate));
         final latestEc = ecLogs.first.ecIn;
 
-        // ✅ FIX: Check if EC is not null before using
-        if (latestEc == null) return warnings;
-
-        if (WarningConfig.isEcCritical(latestEc)) {
-          warnings.add(
-            PlantWarning(
-              message: 'EC sehr hoch: ${latestEc.toStringAsFixed(2)}',
-              level: WarningLevel.critical,
-              recommendation: 'Nährstoffverbrennung möglich - EC reduzieren',
-              detectedAt: DateTime.now(),
-            ),
-          );
-        } else if (WarningConfig.isEcWarning(latestEc)) {
-          if (latestEc > WarningConfig.ecWarningMax) {
+        if (latestEc != null) {
+          if (WarningConfig.isEcCritical(latestEc)) {
             warnings.add(
               PlantWarning(
-                message: 'EC hoch: ${latestEc.toStringAsFixed(2)}',
-                level: WarningLevel.warning,
-                recommendation: 'EC überwachen, evtl. reduzieren',
+                message: 'EC sehr hoch: ${latestEc.toStringAsFixed(2)}',
+                level: WarningLevel.critical,
+                recommendation: 'Nährstoffverbrennung möglich - EC reduzieren',
                 detectedAt: DateTime.now(),
               ),
             );
-          } else {
-            warnings.add(
-              PlantWarning(
-                message: 'EC sehr niedrig: ${latestEc.toStringAsFixed(2)}',
-                level: WarningLevel.warning,
-                recommendation: 'Nährstoffgabe erhöhen',
-                detectedAt: DateTime.now(),
-              ),
-            );
-          }
-        }
-
-        // Check EC trend
-        if (ecLogs.length >= WarningConfig.minEcLogsForTrend) {
-          // ✅ FIX: Filter out null EC values before mapping to prevent crash
-          final recentEc = ecLogs
-              .take(WarningConfig.recentEcLogsCount)
-              .where((l) => l.ecIn != null)
-              .map((l) => l.ecIn!)
-              .toList();
-
-          // ✅ FIX: Check if we have at least 2 values for trend analysis
-          if (recentEc.length < 2) {
-            return warnings;
+          } else if (WarningConfig.isEcWarning(latestEc)) {
+            if (latestEc > WarningConfig.ecWarningMax) {
+              warnings.add(
+                PlantWarning(
+                  message: 'EC hoch: ${latestEc.toStringAsFixed(2)}',
+                  level: WarningLevel.warning,
+                  recommendation: 'EC überwachen, evtl. reduzieren',
+                  detectedAt: DateTime.now(),
+                ),
+              );
+            } else {
+              warnings.add(
+                PlantWarning(
+                  message: 'EC sehr niedrig: ${latestEc.toStringAsFixed(2)}',
+                  level: WarningLevel.warning,
+                  recommendation: 'Nährstoffgabe erhöhen',
+                  detectedAt: DateTime.now(),
+                ),
+              );
+            }
           }
 
-          final isIncreasing = recentEc.first > recentEc.last;
-          final change = (recentEc.first - recentEc.last).abs();
+          if (ecLogs.length >= WarningConfig.minEcLogsForTrend) {
+            final recentEc = ecLogs
+                .take(WarningConfig.recentEcLogsCount)
+                .where((l) => l.ecIn != null)
+                .map((l) => l.ecIn!)
+                .toList();
 
-          if (WarningConfig.isEcTrendSignificant(change) && isIncreasing) {
-            warnings.add(
-              PlantWarning(
-                message: 'EC steigt kontinuierlich',
-                level: WarningLevel.warning,
-                recommendation: 'Salzaufbau möglich - Flush in Betracht ziehen',
-                detectedAt: DateTime.now(),
-              ),
-            );
+            if (recentEc.length >= 2) {
+              final isIncreasing = recentEc.first > recentEc.last;
+              final change = (recentEc.first - recentEc.last).abs();
+
+              if (WarningConfig.isEcTrendSignificant(change) && isIncreasing) {
+                warnings.add(
+                  PlantWarning(
+                    message: 'EC steigt kontinuierlich',
+                    level: WarningLevel.warning,
+                    recommendation:
+                        'Salzaufbau möglich - Flush in Betracht ziehen',
+                    detectedAt: DateTime.now(),
+                  ),
+                );
+              }
+            }
           }
         }
       }
-    } catch (e) {
-      // Ignore
-    }
+    } catch (_) {}
 
     return warnings;
   }
 
-  Future<List<PlantWarning>> _checkActivityWarnings(int plantId) async {
+  List<PlantWarning> _checkActivityWarnings(List<PlantLog> logs) {
     final warnings = <PlantWarning>[];
 
     try {
-      final logs = await _logRepo.findByPlant(plantId);
-
       if (logs.isEmpty) {
         warnings.add(
           PlantWarning(
@@ -322,10 +292,12 @@ class WarningService implements IWarningService {
         return warnings;
       }
 
-      logs.sort((a, b) => b.logDate.compareTo(a.logDate));
-      final daysSinceLog = DateTime.now().difference(logs.first.logDate).inDays;
+      final sortedLogs = List<PlantLog>.from(logs)
+        ..sort((a, b) => b.logDate.compareTo(a.logDate));
+      final daysSinceLog = DateTime.now()
+          .difference(sortedLogs.first.logDate)
+          .inDays;
 
-      // ✅ AUDIT FIX: Magic numbers extracted to WarningConfig
       if (daysSinceLog >= WarningConfig.activityWarningDays) {
         warnings.add(
           PlantWarning(
@@ -336,9 +308,7 @@ class WarningService implements IWarningService {
           ),
         );
       }
-    } catch (e) {
-      // Ignore
-    }
+    } catch (_) {}
 
     return warnings;
   }

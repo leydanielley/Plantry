@@ -96,9 +96,12 @@ class _AddHarvestScreenState extends State<AddHarvestScreen> {
                           firstDate: DateTime(2020),
                           lastDate: DateTime.now(),
                         );
-                        if (!mounted) return;
-                        if (picked != null)
+                        if (!mounted) {
+                          return;
+                        }
+                        if (picked != null) {
                           setState(() => _harvestDate = picked);
+                        }
                       },
                       child: InputDecorator(
                         decoration: InputDecoration(
@@ -126,7 +129,22 @@ class _AddHarvestScreenState extends State<AddHarvestScreen> {
                       key: const Key('field_harvest_wet_weight'),
                       controller: _wetWeightController,
                       label: _t['edit_harvest_wet_weight_label'],
-                      keyboardType: TextInputType.number,
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      validator: (v) {
+                        final trimmed = v?.trim() ?? '';
+                        if (trimmed.isEmpty) {
+                          return null;
+                        }
+                        final parsed = double.tryParse(
+                          trimmed.replaceAll(',', '.'),
+                        );
+                        if (parsed == null || parsed <= 0) {
+                          return _t['harvest_wet_weight_invalid'];
+                        }
+                        return null;
+                      },
                       prefixIcon: const Icon(
                         Icons.scale,
                         color: DT.accent,
@@ -213,7 +231,9 @@ class _AddHarvestScreenState extends State<AddHarvestScreen> {
   );
 
   Future<void> _save() async {
-    if (_formKey.currentState?.validate() != true) return;
+    if (_formKey.currentState?.validate() != true) {
+      return;
+    }
 
     // Capture provider references before any await — `context.read` after an
     // async gap is unsafe even with a mounted-check, because the Element may
@@ -223,10 +243,11 @@ class _AddHarvestScreenState extends State<AddHarvestScreen> {
 
     setState(() => _isLoading = true);
     try {
+      final wetText = _wetWeightController.text.trim().replaceAll(',', '.');
       final h = Harvest(
         plantId: widget.plant.id!,
         harvestDate: _harvestDate,
-        wetWeight: double.tryParse(_wetWeightController.text),
+        wetWeight: wetText.isEmpty ? null : double.tryParse(wetText),
         dryingStartDate: _harvestDate,
         dryingMethod: _dryingMethodController.text,
         overallNotes: _notesController.text,
@@ -254,11 +275,12 @@ class _AddHarvestScreenState extends State<AddHarvestScreen> {
         }
       }
 
-      // Providers don't need a context — refresh them unconditionally.
-      plantProvider.loadPlants();
-      growProvider.loadGrows();
+      // Await provider reloads before navigation so downstream screens see fresh state.
+      await Future.wait([plantProvider.loadPlants(), growProvider.loadGrows()]);
 
-      if (!mounted) return;
+      if (!mounted) {
+        return;
+      }
       AppMessages.showSuccess(context, _t['harvest_created_msg']);
       Navigator.of(context).pushAndRemoveUntil(
         MaterialPageRoute(builder: (_) => HarvestDetailScreen(harvestId: id)),

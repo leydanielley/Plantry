@@ -122,19 +122,26 @@ class GrowRepository with RepositoryErrorHandler implements IGrowRepository {
   @override
   Future<int> delete(int id) async {
     try {
-      // ✅ FIX #3: Check if grow has plants before deletion
-      final plantCount = await getPlantCount(id);
-      if (plantCount > 0) {
-        throw RepositoryException.conflict(
-          'Grow kann nicht gelöscht werden. '
-          'Er enthält noch $plantCount Pflanze${plantCount > 1 ? 'n' : ''}. '
-          'Bitte archivieren Sie den Grow stattdessen oder entfernen Sie die Pflanzen zuerst.',
-        );
-      }
-
-      // Grow has no plants, safe to delete
       final db = await _dbHelper.database;
-      return await db.delete('grows', where: 'id = ?', whereArgs: [id]);
+      return await db.transaction((txn) async {
+        final plantCount =
+            Sqflite.firstIntValue(
+              await txn.rawQuery(
+                'SELECT COUNT(*) as count FROM plants WHERE grow_id = ?',
+                [id],
+              ),
+            ) ??
+            0;
+        if (plantCount > 0) {
+          throw RepositoryException.conflict(
+            'Grow kann nicht gelöscht werden. '
+            'Er enthält noch $plantCount Pflanze${plantCount > 1 ? 'n' : ''}. '
+            'Bitte archivieren Sie den Grow stattdessen oder entfernen Sie die Pflanzen zuerst.',
+          );
+        }
+
+        return await txn.delete('grows', where: 'id = ?', whereArgs: [id]);
+      });
     } catch (e, stackTrace) {
       AppLogger.error('GrowRepository', 'Failed to delete grow', e, stackTrace);
       rethrow;
@@ -217,7 +224,7 @@ class GrowRepository with RepositoryErrorHandler implements IGrowRepository {
       final result = await db.rawQuery('''
         SELECT grow_id, COUNT(*) as count
         FROM plants
-        WHERE grow_id IN ($placeholders)
+        WHERE grow_id IN ($placeholders) AND archived = 0
         GROUP BY grow_id
       ''', growIds);
 
@@ -239,13 +246,12 @@ class GrowRepository with RepositoryErrorHandler implements IGrowRepository {
     }
   }
 
-  /// Phase für alle Pflanzen in einem Grow ändern
-  /// ✅ FIX v11: Use transaction to prevent race condition and improve performance
+  /// Phase für alle aktiven Pflanzen in einem Grow ändern
   @override
   Future<void> updatePhaseForAllPlants(int growId, String newPhase) async {
     final db = await _dbHelper.database;
+    final upperPhase = newPhase.toUpperCase();
     final newPhaseStartDate = DateTime.now().toIso8601String().split('T')[0];
-    // ✅ HIGH FIX: Use SafeParsers to prevent crashes from invalid date strings
     final phaseStartDate = SafeParsers.parseDateTime(
       newPhaseStartDate,
       fallback: DateTime.now(),
@@ -254,37 +260,37 @@ class GrowRepository with RepositoryErrorHandler implements IGrowRepository {
 
     AppLogger.debug(
       'GrowRepo',
-      'Updating phase for all plants',
-      'growId=$growId, newPhase=$newPhase',
+      'Updating phase for all active plants',
+      'growId=$growId, newPhase=$upperPhase',
     );
 
     await db.transaction((txn) async {
-      // 1. Get all plant IDs in this grow
+      // 1. Get all non-archived plant IDs in this grow
       final plantMaps = await txn.query(
         'plants',
         columns: ['id', 'name'],
-        where: 'grow_id = ?',
+        where: 'grow_id = ? AND archived = 0',
         whereArgs: [growId],
       );
 
       final plantIds = plantMaps.map((m) => m['id'] as int).toList();
 
       if (plantIds.isEmpty) {
-        AppLogger.info('GrowRepo', 'No plants found in grow', 'growId=$growId');
+        AppLogger.info(
+          'GrowRepo',
+          'No active plants found in grow',
+          'growId=$growId',
+        );
         return;
       }
 
-      // 2. Update all plants' phase and phase-specific dates (single batch update)
-      // Set the appropriate phase-specific date based on the new phase
-      // and clear future phase dates
       Map<String, dynamic> updateData;
 
-      switch (newPhase.toUpperCase()) {
+      switch (upperPhase) {
         case 'SEEDLING':
           updateData = {
             'phase': 'SEEDLING',
             'phase_start_date': newPhaseStartDate,
-            // Clear all phase dates when going back to seedling
             'veg_date': null,
             'bloom_date': null,
             'harvest_date': null,
@@ -295,7 +301,6 @@ class GrowRepository with RepositoryErrorHandler implements IGrowRepository {
             'phase': 'VEG',
             'phase_start_date': newPhaseStartDate,
             'veg_date': newPhaseStartDate,
-            // Clear future phase dates
             'bloom_date': null,
             'harvest_date': null,
           };
@@ -305,8 +310,6 @@ class GrowRepository with RepositoryErrorHandler implements IGrowRepository {
             'phase': 'BLOOM',
             'phase_start_date': newPhaseStartDate,
             'bloom_date': newPhaseStartDate,
-            // veg_date is kept (not in update map)
-            // Clear future phase dates
             'harvest_date': null,
           };
           break;
@@ -315,14 +318,12 @@ class GrowRepository with RepositoryErrorHandler implements IGrowRepository {
             'phase': 'HARVEST',
             'phase_start_date': newPhaseStartDate,
             'harvest_date': newPhaseStartDate,
-            // veg_date and bloom_date are kept (not in update map)
           };
           break;
         case 'ARCHIVED':
           updateData = {
             'phase': 'ARCHIVED',
             'phase_start_date': newPhaseStartDate,
-            // All phase dates are kept (not in update map)
           };
           break;
         default:
@@ -332,23 +333,17 @@ class GrowRepository with RepositoryErrorHandler implements IGrowRepository {
       await txn.update(
         'plants',
         updateData,
-        where: 'grow_id = ?',
+        where: 'grow_id = ? AND archived = 0',
         whereArgs: [growId],
       );
 
-      AppLogger.info(
-        'GrowRepo',
-        'Updated plants to new phase',
-        'count=${plantIds.length}, phase=$newPhase',
-      );
-
-      // 3. ✅ FIX: Recalculate phase_day_numbers for ALL plants (in transaction)
       int totalLogsUpdated = 0;
       for (final plantId in plantIds) {
         final logsUpdated = await _recalculatePhaseDayNumbersInTransaction(
           txn,
           plantId,
           phaseStartDate,
+          upperPhase,
         );
         totalLogsUpdated += logsUpdated;
       }
@@ -361,14 +356,12 @@ class GrowRepository with RepositoryErrorHandler implements IGrowRepository {
     });
   }
 
-  /// ✅ FIX v11: Helper method to recalculate phase day numbers within a transaction
-  /// Called when phase changes for plants in a grow
   Future<int> _recalculatePhaseDayNumbersInTransaction(
     DatabaseExecutor txn,
     int plantId,
     DateTime phaseStartDate,
+    String upperPhase,
   ) async {
-    // Get all logs for this plant
     final logs = await txn.query(
       'plant_logs',
       where: 'plant_id = ?',
@@ -380,14 +373,12 @@ class GrowRepository with RepositoryErrorHandler implements IGrowRepository {
 
     for (final log in logs) {
       final logDateStr = log['log_date'] as String;
-      // ✅ HIGH FIX: Use SafeParsers to prevent crashes from corrupted DB data
       final logDate = SafeParsers.parseDateTime(
         logDateStr,
         fallback: DateTime.now(),
         context: 'GrowRepository.updatePhaseForAllPlants.logDate',
       );
 
-      // Only update logs that are on or after phase start date
       final logDay = DateTime(logDate.year, logDate.month, logDate.day);
       final phaseDay = DateTime(
         phaseStartDate.year,
@@ -396,7 +387,6 @@ class GrowRepository with RepositoryErrorHandler implements IGrowRepository {
       );
 
       if (!logDay.isBefore(phaseDay)) {
-        // Recalculate phase_day_number
         final newPhaseDayNumber = Validators.calculateDayNumber(
           logDate,
           phaseStartDate,
@@ -404,7 +394,7 @@ class GrowRepository with RepositoryErrorHandler implements IGrowRepository {
 
         await txn.update(
           'plant_logs',
-          {'phase_day_number': newPhaseDayNumber},
+          {'phase': upperPhase, 'phase_day_number': newPhaseDayNumber},
           where: 'id = ?',
           whereArgs: [log['id']],
         );

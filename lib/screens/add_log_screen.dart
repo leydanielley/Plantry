@@ -334,123 +334,126 @@ class _AddLogScreenState extends State<AddLogScreen> with ErrorHandlingMixin {
           ? const Center(child: CircularProgressIndicator(color: DT.accent))
           : Form(
               key: _formKey,
-              child: ListView(
+              child: SingleChildScrollView(
                 padding: const EdgeInsets.all(16),
-                children: [
-                  _buildDayCard(),
-                  const SizedBox(height: 24),
-                  _buildActionSelector(),
-                  const SizedBox(height: 24),
-                  if (_selectedAction == ActionType.phaseChange) ...[
-                    _buildPhaseSelector(),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _buildDayCard(),
                     const SizedBox(height: 24),
-                  ],
-                  _dateTile(),
-                  const SizedBox(height: 24),
-                  _buildPhotoSection(),
-                  const SizedBox(height: 24),
-                  if (_selectedAction == ActionType.water ||
-                      _selectedAction == ActionType.feed) ...[
-                    _section(_t['section_water_values']),
-                    PlantryFormField(
-                      controller: _waterAmountController,
-                      label: _t['label_water_amount'],
-                      keyboardType: TextInputType.number,
-                      prefixIcon: const Icon(
-                        Icons.water_drop,
-                        color: DT.secondary,
-                        size: 20,
+                    _buildActionSelector(),
+                    const SizedBox(height: 24),
+                    if (_selectedAction == ActionType.phaseChange) ...[
+                      _buildPhaseSelector(),
+                      const SizedBox(height: 24),
+                    ],
+                    _dateTile(),
+                    const SizedBox(height: 24),
+                    _buildPhotoSection(),
+                    const SizedBox(height: 24),
+                    if (_selectedAction == ActionType.water ||
+                        _selectedAction == ActionType.feed) ...[
+                      _section(_t['section_water_values']),
+                      PlantryFormField(
+                        controller: _waterAmountController,
+                        label: _t['label_water_amount'],
+                        keyboardType: TextInputType.number,
+                        prefixIcon: const Icon(
+                          Icons.water_drop,
+                          color: DT.secondary,
+                          size: 20,
+                        ),
                       ),
+                      const SizedBox(height: 16),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: PlantryFormField(
+                              controller: _phInController,
+                              label: _t['label_ph_in'],
+                              keyboardType: TextInputType.number,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: PlantryFormField(
+                              controller: _ecInController,
+                              label: _t['label_ec_in'],
+                              keyboardType: TextInputType.number,
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (widget.plant.medium.needsRunoffFlags) ...[
+                        const SizedBox(height: 12),
+                        _buildRunoffSection(),
+                        const SizedBox(height: 8),
+                        _buildCleanseRow(),
+                      ],
+                      const SizedBox(height: 24),
+                    ],
+                    if (_selectedAction == ActionType.feed) ...[
+                      _buildFertilizerSection(),
+                      const SizedBox(height: 24),
+                    ],
+                    if (_selectedAction == ActionType.transplant) ...[
+                      _section(_t['section_container_system']),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: PlantryFormField(
+                              controller: _containerSizeController,
+                              label: _t['label_pot_size'],
+                              keyboardType: TextInputType.number,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: PlantryFormField(
+                              controller: _systemReservoirSizeController,
+                              label: _t['label_reservoir_size'],
+                              keyboardType: TextInputType.number,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 24),
+                    ],
+                    _section(_t['section_environment_note']),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: PlantryFormField(
+                            controller: _temperatureController,
+                            label: _t['label_temperature'],
+                            keyboardType: TextInputType.number,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: PlantryFormField(
+                            controller: _humidityController,
+                            label: _t['label_humidity'],
+                            keyboardType: TextInputType.number,
+                          ),
+                        ),
+                      ],
                     ),
                     const SizedBox(height: 16),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: PlantryFormField(
-                            controller: _phInController,
-                            label: _t['label_ph_in'],
-                            keyboardType: TextInputType.number,
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: PlantryFormField(
-                            controller: _ecInController,
-                            label: _t['label_ec_in'],
-                            keyboardType: TextInputType.number,
-                          ),
-                        ),
-                      ],
+                    PlantryFormField(
+                      controller: _noteController,
+                      label: _t['notes'],
+                      maxLines: 3,
                     ),
-                    if (widget.plant.medium.needsRunoffFlags) ...[
-                      const SizedBox(height: 12),
-                      _buildRunoffSection(),
-                      const SizedBox(height: 8),
-                      _buildCleanseRow(),
-                    ],
-                    const SizedBox(height: 24),
-                  ],
-                  if (_selectedAction == ActionType.feed) ...[
-                    _buildFertilizerSection(),
-                    const SizedBox(height: 24),
-                  ],
-                  if (_selectedAction == ActionType.transplant) ...[
-                    _section(_t['section_container_system']),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: PlantryFormField(
-                            controller: _containerSizeController,
-                            label: _t['label_pot_size'],
-                            keyboardType: TextInputType.number,
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: PlantryFormField(
-                            controller: _systemReservoirSizeController,
-                            label: _t['label_reservoir_size'],
-                            keyboardType: TextInputType.number,
-                          ),
-                        ),
-                      ],
+                    const SizedBox(height: 32),
+                    PlantryButton(
+                      label: _t['save'],
+                      onPressed: _save,
+                      fullWidth: true,
                     ),
-                    const SizedBox(height: 24),
+                    const SizedBox(height: 40),
                   ],
-                  _section(_t['section_environment_note']),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: PlantryFormField(
-                          controller: _temperatureController,
-                          label: _t['label_temperature'],
-                          keyboardType: TextInputType.number,
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: PlantryFormField(
-                          controller: _humidityController,
-                          label: _t['label_humidity'],
-                          keyboardType: TextInputType.number,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                  PlantryFormField(
-                    controller: _noteController,
-                    label: _t['notes'],
-                    maxLines: 3,
-                  ),
-                  const SizedBox(height: 32),
-                  PlantryButton(
-                    label: _t['save'],
-                    onPressed: _save,
-                    fullWidth: true,
-                  ),
-                  const SizedBox(height: 40),
-                ],
+                ),
               ),
             ),
     );

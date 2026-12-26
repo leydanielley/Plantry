@@ -597,6 +597,52 @@ class SchemaRegistry {
         'archived',
         'created_at',
       },
+      'rdwc_log_fertilizers': {
+        'id',
+        'rdwc_log_id',
+        'fertilizer_id',
+        'amount',
+        'amount_type',
+        'created_at',
+      },
+      'rdwc_recipes': {
+        'id',
+        'name',
+        'description',
+        'target_ec',
+        'target_ph',
+        'created_at',
+      },
+      'rdwc_recipe_fertilizers': {
+        'id',
+        'recipe_id',
+        'fertilizer_id',
+        'ml_per_liter',
+      },
+      'log_fertilizers': {'id', 'log_id', 'fertilizer_id', 'amount', 'unit'},
+      'log_templates': {
+        'id',
+        'name',
+        'description',
+        'action_type',
+        'water_amount',
+        'ph_in',
+        'ec_in',
+        'temperature',
+        'humidity',
+        'runoff',
+        'cleanse',
+        'note',
+        'created_at',
+      },
+      'template_fertilizers': {
+        'id',
+        'template_id',
+        'fertilizer_id',
+        'amount',
+        'unit',
+      },
+      'app_settings': {'key', 'value', 'updated_at'},
     },
     requiredIndexes: {
       'plants': {
@@ -735,7 +781,18 @@ class SchemaRegistry {
     version: 43,
     requiredTables: {
       ...schemaV42.requiredTables,
-      'rdwc_recipes': {...schemaV42.requiredTables['rdwc_recipes']!, 'phase'},
+      'rdwc_recipes': {
+        ...(schemaV42.requiredTables['rdwc_recipes'] ??
+            const {
+              'id',
+              'name',
+              'description',
+              'target_ec',
+              'target_ph',
+              'created_at',
+            }),
+        'phase',
+      },
     },
     requiredIndexes: schemaV42.requiredIndexes,
   );
@@ -751,6 +808,23 @@ class SchemaRegistry {
       },
     },
     requiredIndexes: schemaV43.requiredIndexes,
+  );
+
+  /// Schema for v45: Hardening — drift healing + partial room unique index + fertilizer_set_items indexes
+  static final schemaV45 = SchemaDefinition(
+    version: 45,
+    requiredTables: schemaV44.requiredTables,
+    requiredIndexes: {
+      ...schemaV44.requiredIndexes,
+      'rooms': {
+        ...(schemaV44.requiredIndexes['rooms'] ?? const <String>{}),
+        'idx_rooms_name_unique',
+      },
+      'fertilizer_set_items': {
+        'idx_fertilizer_set_items_set',
+        'idx_fertilizer_set_items_fertilizer',
+      },
+    },
   );
 
   /// Earliest version for which schema validation is mandatory.
@@ -793,6 +867,7 @@ class SchemaRegistry {
     42: schemaV42,
     43: schemaV43,
     44: schemaV44,
+    45: schemaV45,
   };
 
   // ===========================================

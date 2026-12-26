@@ -128,7 +128,7 @@ class PlantRepository with RepositoryErrorHandler implements IPlantRepository {
   /// Pflanze speichern (INSERT oder UPDATE)
   /// ✅ FIX: Recalculates log day_numbers wenn seed_date ändert
   @override
-  Future<Plant> save(Plant plant) async {
+  Future<Plant> save(Plant plant, {bool allowLogDeletion = false}) async {
     try {
       // ✅ FIX #5: Validate bucket uniqueness for RDWC plants
       if (plant.rdwcSystemId != null && plant.bucketNumber != null) {
@@ -154,10 +154,7 @@ class PlantRepository with RepositoryErrorHandler implements IPlantRepository {
         return plant.copyWith(id: id);
       } else {
         // UPDATE — Read-Modify-Write atomar in einer Transaction.
-        // Vorher: findById + countLogsToBeDeleted liefen ausserhalb der TX
-        // → bei concurrent saves auf demselben Plant lost-update möglich
-        // (zwei UI-Pfade lesen v1, einer schreibt v2, der andere überschreibt
-        // mit v3 basierend auf v1). Jetzt: alle Reads + Writes in einer TX (H13).
+        final purgedPhotoPaths = <String>[];
         final transactionResult = await db
             .transaction<bool>((txn) async {
               // 1. Read inside TX
@@ -183,7 +180,7 @@ class PlantRepository with RepositoryErrorHandler implements IPlantRepository {
               final anyDateChanged =
                   seedDateChanged || anyPhaseDateChanged || phaseStartChanged;
 
-              // 2. Warn-on-data-loss check inside TX
+              // 2. Warn-on-data-loss check inside TX (unless explicitly confirmed)
               if (seedDateChanged && plant.seedDate != null) {
                 final seedDay = DateTime(
                   plant.seedDate!.year,
@@ -196,7 +193,7 @@ class PlantRepository with RepositoryErrorHandler implements IPlantRepository {
                   [plant.id, seedDay.toIso8601String()],
                 );
                 final logsToDelete = Sqflite.firstIntValue(cntRes) ?? 0;
-                if (logsToDelete > 0) {
+                if (logsToDelete > 0 && !allowLogDeletion) {
                   AppLogger.warning(
                     'PlantRepository',
                     'Seed date change will delete $logsToDelete logs',
@@ -218,11 +215,12 @@ class PlantRepository with RepositoryErrorHandler implements IPlantRepository {
               );
 
               if (anyDateChanged && plant.seedDate != null) {
-                await _recalculateAllLogDataInTransaction(
+                final deletedPaths = await _recalculateAllLogDataInTransaction(
                   txn,
                   plant.id!,
                   plant,
                 );
+                purgedPhotoPaths.addAll(deletedPaths);
               }
               return true; // signal: updated
             })
@@ -233,8 +231,33 @@ class PlantRepository with RepositoryErrorHandler implements IPlantRepository {
               ),
             );
 
+        // Post-commit physical photo file cleanup (only if no other DB row shares path)
+        for (final filePath in purgedPhotoPaths.toSet()) {
+          try {
+            final refCnt =
+                Sqflite.firstIntValue(
+                  await db.rawQuery(
+                    'SELECT COUNT(*) FROM photos WHERE file_path = ?',
+                    [filePath],
+                  ),
+                ) ??
+                0;
+            if (refCnt == 0) {
+              final f = File(filePath);
+              if (await f.exists()) {
+                await f.delete();
+              }
+            }
+          } catch (cleanupErr) {
+            AppLogger.warning(
+              'PlantRepository',
+              'Could not clean up purged seed-date photo file',
+              cleanupErr,
+            );
+          }
+        }
+
         if (!transactionResult) {
-          // ✅ LOW PRIORITY BUG FIX: Log warning instead of silently updating when old plant not found
           AppLogger.warning(
             'PlantRepository',
             'Old plant not found for update (ID: ${plant.id}). Updating without recalculation.',
@@ -301,12 +324,11 @@ class PlantRepository with RepositoryErrorHandler implements IPlantRepository {
     }
   }
 
-  /// ✅ RESTORE: Restores archived plant and all its logs
+  /// ✅ RESTORE: Restores archived plant and non-conflicting logs safely
   Future<int> restore(int id) async {
     try {
       final db = await _dbHelper.database;
 
-      // Restore plant and all its logs
       return await db.transaction((txn) async {
         AppLogger.info(
           'PlantRepo',
@@ -314,18 +336,62 @@ class PlantRepository with RepositoryErrorHandler implements IPlantRepository {
           'plantId=$id',
         );
 
-        // Restore all plant logs
-        await txn.update(
-          'plant_logs',
-          {'archived': 0},
-          where: 'plant_id = ?',
+        // Check RDWC bucket occupancy so restoring doesn't place two active
+        // plants into the same bucket.
+        final plantRows = await txn.query(
+          'plants',
+          where: 'id = ?',
           whereArgs: [id],
+          limit: 1,
+        );
+        final plantUpdate = <String, dynamic>{'archived': 0};
+        if (plantRows.isNotEmpty) {
+          final sysId = plantRows.first['rdwc_system_id'] as int?;
+          final bucket = plantRows.first['bucket_number'] as int?;
+          if (sysId != null && bucket != null) {
+            final occupiedRes = await txn.rawQuery(
+              'SELECT COUNT(*) FROM plants '
+              'WHERE rdwc_system_id = ? AND bucket_number = ? AND id != ? AND archived = 0',
+              [sysId, bucket, id],
+            );
+            if ((Sqflite.firstIntValue(occupiedRes) ?? 0) > 0) {
+              AppLogger.warning(
+                'PlantRepo',
+                'Bucket $bucket in system $sysId already occupied; clearing bucket_number on restore',
+              );
+              plantUpdate['bucket_number'] = null;
+            }
+          }
+        }
+
+        // Only unarchive the latest log per (day_number, action_type) that does
+        // not conflict with an already-active log on idx_plant_logs_unique_per_action.
+        await txn.rawUpdate(
+          '''
+          UPDATE plant_logs
+          SET archived = 0
+          WHERE plant_id = ?
+            AND archived = 1
+            AND id IN (
+              SELECT MAX(id)
+              FROM plant_logs
+              WHERE plant_id = ? AND archived = 1
+              GROUP BY day_number, action_type
+            )
+            AND NOT EXISTS (
+              SELECT 1 FROM plant_logs active_pl
+              WHERE active_pl.plant_id = plant_logs.plant_id
+                AND active_pl.day_number = plant_logs.day_number
+                AND active_pl.action_type = plant_logs.action_type
+                AND active_pl.archived = 0
+            )
+          ''',
+          [id, id],
         );
 
-        // Restore the plant itself
         final result = await txn.update(
           'plants',
-          {'archived': 0},
+          plantUpdate,
           where: 'id = ?',
           whereArgs: [id],
         );
@@ -746,7 +812,7 @@ class PlantRepository with RepositoryErrorHandler implements IPlantRepository {
   /// to avoid nested transactions. SQLite does NOT support nested transactions.
   ///
   /// ALWAYS pass the `txn` parameter from the parent transaction.
-  Future<void> _recalculateAllLogDataInTransaction(
+  Future<List<String>> _recalculateAllLogDataInTransaction(
     DatabaseExecutor txn,
     int plantId,
     Plant plant,
@@ -757,20 +823,36 @@ class PlantRepository with RepositoryErrorHandler implements IPlantRepository {
       'plantId=$plantId',
     );
 
-    // Get all logs for this plant
+    final purgedPhotoPaths = <String>[];
+
+    if (plant.seedDate == null) {
+      AppLogger.error(
+        'PlantRepo',
+        'Plant has no seedDate, skipping log recalculation',
+        Exception('Missing seedDate'),
+      );
+      return purgedPhotoPaths;
+    }
+
+    final seedDay = DateTime(
+      plant.seedDate!.year,
+      plant.seedDate!.month,
+      plant.seedDate!.day,
+    );
+
     final logs = await txn.query(
       'plant_logs',
       where: 'plant_id = ?',
       whereArgs: [plantId],
-      orderBy: 'log_date ASC',
+      orderBy: 'log_date ASC, id ASC',
     );
 
+    final survivingLogs = <Map<String, dynamic>>[];
     int deleted = 0;
-    int updated = 0;
 
+    // Phase 1: Purge logs before seedDate (collecting photo paths first)
     for (final log in logs) {
       final logDateStr = log['log_date'] as String;
-      // ✅ HIGH FIX: Use SafeParsers to prevent crashes from corrupted DB data
       final logDate = SafeParsers.parseDateTime(
         logDateStr,
         fallback: DateTime.now(),
@@ -778,62 +860,85 @@ class PlantRepository with RepositoryErrorHandler implements IPlantRepository {
       );
       final logDay = DateTime(logDate.year, logDate.month, logDate.day);
 
-      if (plant.seedDate == null) {
-        AppLogger.error(
-          'PlantRepo',
-          'Plant has no seedDate, skipping log recalculation',
-          Exception('Missing seedDate'),
-        );
-        continue;
-      }
-
-      final seedDay = DateTime(
-        plant.seedDate!.year,
-        plant.seedDate!.month,
-        plant.seedDate!.day,
-      );
-
-      // Step 1: Delete logs before seedDate
       if (logDay.isBefore(seedDay)) {
+        final photoRows = await txn.query(
+          'photos',
+          columns: ['file_path'],
+          where: 'log_id = ?',
+          whereArgs: [log['id']],
+        );
+        for (final pr in photoRows) {
+          final fp = pr['file_path'] as String?;
+          if (fp != null && fp.isNotEmpty) {
+            purgedPhotoPaths.add(fp);
+          }
+        }
+        await txn.delete('photos', where: 'log_id = ?', whereArgs: [log['id']]);
+        await txn.delete(
+          'log_fertilizers',
+          where: 'log_id = ?',
+          whereArgs: [log['id']],
+        );
         await txn.delete('plant_logs', where: 'id = ?', whereArgs: [log['id']]);
         deleted++;
-        AppLogger.debug(
-          'PlantRepo',
-          'Deleted log before seedDate',
-          'logId=${log['id']}',
-        );
-        continue;
+      } else {
+        survivingLogs.add(log);
       }
+    }
 
-      // Step 2: Calculate day_number
+    // Phase 2: Move surviving logs to collision-free negative day_numbers (-id)
+    // so shifting day_number upward/downward NEVER hits idx_plant_logs_unique_per_action!
+    if (survivingLogs.isNotEmpty) {
+      await txn.rawUpdate(
+        'UPDATE plant_logs SET day_number = -id WHERE plant_id = ?',
+        [plantId],
+      );
+    }
+
+    // Phase 3: Assign recalculated positive day_number, phase, and phase_day_number
+    int updated = 0;
+    final assignedActiveKeys = <String>{};
+    for (final log in survivingLogs) {
+      final logDateStr = log['log_date'] as String;
+      final logDate = SafeParsers.parseDateTime(
+        logDateStr,
+        fallback: DateTime.now(),
+        context: 'PlantRepository.recalculateDayNumbers',
+      );
+
       final newDayNumber = Validators.calculateDayNumber(
         logDate,
         plant.seedDate!,
       );
-
-      // Step 3: Determine phase and phase_day_number using extracted helper
       final phaseInfo = _determinePhaseForLog(logDate, plant);
       final newPhase = phaseInfo['phase'] as String;
-      // ✅ CRITICAL FIX: Handle null phaseDayNumber safely (can be null if seedDate is missing)
       final newPhaseDayNumber = phaseInfo['phaseDayNumber'] as int? ?? 0;
 
-      // Step 4: Update log with all recalculated data
+      final isArchived = ((log['archived'] as int?) ?? 0) != 0;
+      final actionKey = '$newDayNumber:${log['action_type']}';
+      int archivedFlag = isArchived ? 1 : 0;
+      if (!isArchived) {
+        if (assignedActiveKeys.contains(actionKey)) {
+          // Extremely rare DST/timezone collapse of two timestamps into same day:
+          // soft-archive duplicate rather than aborting user's plant update.
+          archivedFlag = 1;
+        } else {
+          assignedActiveKeys.add(actionKey);
+        }
+      }
+
       await txn.update(
         'plant_logs',
         {
           'day_number': newDayNumber,
           'phase': newPhase,
           'phase_day_number': newPhaseDayNumber,
+          'archived': archivedFlag,
         },
         where: 'id = ?',
         whereArgs: [log['id']],
       );
       updated++;
-
-      AppLogger.debug(
-        'PlantRepo',
-        'Updated log ${log['id']}: day=$newDayNumber, phase=$newPhase, phaseDay=$newPhaseDayNumber',
-      );
     }
 
     AppLogger.info(
@@ -841,6 +946,7 @@ class PlantRepository with RepositoryErrorHandler implements IPlantRepository {
       '✅ Comprehensive log recalculation completed',
       'updated=$updated, deleted=$deleted',
     );
+    return purgedPhotoPaths;
   }
 
   /// Get count of logs for a plant (used to show warning before seed date change)
