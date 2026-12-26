@@ -15,7 +15,7 @@ class AppVersion {
   /// Format: "major.minor.patch+build"
   /// Beispiel: "1.0.0+49"
   /// ⚠️ WICHTIG: Bei jedem Release MUSS diese Zeile MIT pubspec.yaml synchron sein!
-  static const String version = '1.2.2+1010';
+  static const String version = '1.3.0+1011';
 
   /// Extrahiert Major Version
   /// Beispiel: "0.8.7+12" → 0
